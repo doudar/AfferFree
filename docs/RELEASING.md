@@ -35,7 +35,9 @@ Only release builds request signing secrets. Partial signing configuration fails
 
 ## Verification and downloads
 
-The build runs the protocol and CLI tests, checks Android lint, builds debug and release packages, and runs Binder tests on an Android emulator. Hosted builds use the [Google Cloud Maven Central mirror](https://storage-download.googleapis.com/maven-central/index.html) to reduce rate limiting on shared runners. A client APK with its own UID binds to the service. Its motor requests use test doubles. The emulator checks that missing USB hardware returns a connection error. [The packaging check](../scripts/ci/verify-usb.sh) verifies the USB and equipment actions, stock package query and service metadata. It allows the six legacy Binder descriptors and the passive binding's explicit package and component in DEX files, while rejecting the former stock bridge and platform lookup.
+The build runs the protocol and CLI tests, checks Android lint, builds debug and release packages, and runs Binder tests on an Android emulator. Hosted builds use the [Google Cloud Maven Central mirror](https://storage-download.googleapis.com/maven-central/index.html) to reduce rate limiting on shared runners. A client APK with its own UID binds to the service. Its motor requests use test doubles. The emulator checks that missing USB hardware returns a connection error.
+
+[The packaging check](../scripts/ci/verify-usb.sh) verifies the USB and equipment actions, stock package query and service metadata. It allows the six legacy Binder descriptors, the passive binding's explicit package and component, and the exact `peloton_platform` setting used for G700 detection. It still rejects the former stock bridge and other matching DEX strings.
 
 | File | Purpose |
 | --- | --- |
