@@ -20,6 +20,7 @@ import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.Titan;
+import org.afferfree.protocol.V1Status;
 import org.junit.Assume;
 import org.junit.Test;
 
@@ -108,6 +109,18 @@ public class ClientIpcTest implements ServiceConnection, BikeBinder.Controller, 
             assertEquals(AfferFree.BIKE, sensor.getString(AfferFree.MACHINE));
             assertEquals(654, sensor.getInt(AfferFree.ADC));
             assertTrue(sensor.getLong(AfferFree.SEQUENCE) > bike.getLong(AfferFree.SEQUENCE));
+            assertTrue(writes.isEmpty());
+
+            V1Status workout = new V1Status(81, 18625, 43, -1, "", null);
+            long received = SystemClock.elapsedRealtime() - 1200;
+            simulated.original(workout, received, AfferFree.METRICS_SERVICE);
+            Bundle metrics = result(3);
+            assertEquals("metrics_service", metrics.getString(AfferFree.SOURCE));
+            assertEquals(AfferFree.BIKE, metrics.getString(AfferFree.MACHINE));
+            assertEquals(186.25, metrics.getDouble(AfferFree.WATTS), 0);
+            assertEquals(received, metrics.getLong(AfferFree.RECEIVED_MS));
+            assertFalse(metrics.containsKey(AfferFree.ADC));
+            assertFalse(metrics.containsKey(AfferFree.TARGET_RESISTANCE));
             assertTrue(writes.isEmpty());
             simulated.offline();
             result(4);

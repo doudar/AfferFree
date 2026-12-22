@@ -16,6 +16,7 @@ import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.afferfree.client.AfferFree;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Prism;
@@ -79,7 +80,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private final ExecutorService writes = Executors.newSingleThreadExecutor();
     private BikeService bike;
     private Machine displayed;
-    private boolean bound, sending, displayedSensor;
+    private boolean bound, sending;
+    private String displayedSource;
     private Action selected;
     private Button command, send;
     private EditText value;
@@ -190,10 +192,10 @@ public final class Dashboard extends Activity implements ServiceConnection {
         }
     };
 
-    private void configure(Machine machine, boolean sensor) {
-        if (displayed == machine && displayedSensor == sensor) return;
+    private void configure(Machine machine, String source) {
+        if (displayed == machine && source.equals(displayedSource)) return;
         displayed = machine;
-        displayedSensor = sensor;
+        displayedSource = source;
         boolean tread = machine == Machine.TREAD;
         boolean controls = machine == Machine.PLUS || tread;
         if (controls && (selected.tread != null) != tread) select(tread ? Action.GRADE : Action.RESISTANCE);
@@ -205,7 +207,11 @@ public final class Dashboard extends Activity implements ServiceConnection {
         controller.setText(switch (machine) {
             case NONE -> R.string.equipment;
             case PLUS -> R.string.usb_id;
-            case BIKE -> sensor ? R.string.bike_sensor : R.string.bike_usb;
+            case BIKE -> switch (source) {
+                case AfferFree.SENSOR_DATA -> R.string.bike_sensor;
+                case AfferFree.METRICS_SERVICE -> R.string.bike_metrics;
+                default -> R.string.bike_usb;
+            };
             case TREAD -> R.string.tread_usb;
         });
         actionTitle.setText(switch (machine) {
@@ -237,14 +243,15 @@ public final class Dashboard extends Activity implements ServiceConnection {
     }
 
     private void render(Machine machine, String message, BikeStatus s, V1Status v, TreadParcel t) {
-        boolean sensor = machine == Machine.BIKE && bike != null && bike.usesSensorData();
-        configure(machine, sensor);
+        String source = machine == Machine.BIKE && bike != null ? bike.bikeSource() : AfferFree.USB;
+        configure(machine, source);
         boolean live = s != null || t != null || v != null;
         send.setEnabled(!sending && (s != null || t != null));
         send.setAlpha(send.isEnabled() ? 1f : 0.45f);
         state.setText(message);
         state.setTextColor(live ? 0xffc2f861 : 0xffffd08c);
-        hint.setText(sensor ? getString(R.string.sensor_hint)
+        hint.setText(AfferFree.METRICS_SERVICE.equals(source) ? getString(R.string.metrics_hint)
+                : AfferFree.SENSOR_DATA.equals(source) ? getString(R.string.sensor_hint)
                 : !live ? getString(R.string.connection)
                 : s != null ? getString(R.string.online, s.firmware, s.formatV2 ? "V2" : "Legacy")
                 : getString(R.string.direct_usb));

@@ -31,6 +31,8 @@
     <string name="tread_usb">Prism   ·   USB 317E / A004</string>
     <string name="bike_usb">Original Bike   ·   USB serial</string>
     <string name="bike_sensor">Original Bike   ·   SensorData</string>
+    <string name="bike_metrics">Original Bike   ·   MetricsService</string>
+    <string name="metrics_hint">Read-only workout metrics. If readings stop, try starting a Peloton ride.</string>
     <string name="sensor_hint">SensorData needs exclusive access to the Bike’s built-in serial port.</string>
     <string name="controller">CONTROLLER</string>
     <string name="send">Send</string>

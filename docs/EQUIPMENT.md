@@ -4,7 +4,7 @@ The Android service and desktop CLI use the same parsers. All offsets below are 
 
 ## Source selection
 
-AfferFree uses one source of readings at a time. A selected USB controller takes priority, even if opening it fails. Without one, an original Bike tablet can use its built-in serial port through SensorData. A connection failure clears the current reading and triggers a retry.
+AfferFree uses one source of readings at a time. A selected USB controller takes priority, even if opening it fails. Without one, an original Bike tablet can use its built-in serial port through SensorData. If SensorData is unavailable or fails to recover, AfferFree tries read-only workout metrics. A lost connection clears the current reading.
 
 Connect one supported controller or dedicated serial adapter. AfferFree checks the controller identity before using the Bike+ or Tread protocol. It considers a generic FTDI adapter only after Android grants access. Unplugging a controller discards its readings. No command is retried on a new connection.
 
@@ -51,6 +51,14 @@ An explicit FTDI calibration-table read requests indices 0 through 30 using `F7 
 ### Hardware verification
 
 A stationary `PLTN-RB1VO-2` on Android 11 with SensorData 2.8.3016 delivered cadence, watts, manual resistance and ADC to a [separate Android test client](ANDROID.md#original-bike-hardware-check) about twice a second. The USB-only binding stayed empty. With the port already in use, the equipment binding reported a timeout. Readings while pedaling, RB1VQ and G700/PLTN-ATR hardware, FTDI and calibration-table reads still need physical verification.
+
+## Workout metrics fallback
+
+On an unlocked original Bike without a selected USB controller, AfferFree checks for Peloton’s MetricsService after the SensorData attempt and any applicable serial retries. The same rule applies to a G700 or PLTN-ATR with a missing platform after a successful USB scan. In that case a complete, valid Bike sample is required before identifying the machine. An explicit Bike+, Tread or Row platform on a shared tablet excludes this fallback.
+
+AfferFree releases the serial connection and passive binding before subscribing to `com.onepeloton.workoutservices.app`. The service must expose `com.onepeloton.workoutservices.metrics.IMetricsServiceInterface` and grant access. AfferFree registers one callback and reads current power, cadence and resistance from the same Bike update. It sends no requests to start or end a workout, control the Bike or change calibration.
+
+The dashboard labels this source **MetricsService**. If the service sends nothing, try opening a Peloton ride. AfferFree allows five seconds for a first complete sample and six seconds between samples. If that window expires, it detaches the listener and retries from SensorData with the normal backoff. A selected USB controller takes priority at the next device check.
 
 ## Tread
 

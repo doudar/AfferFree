@@ -270,6 +270,11 @@ public class SensorDataTest {
             api.original(Samples.original(), SystemClock.elapsedRealtime() - 1001, AfferFree.SENSOR_DATA);
             assertNull(api.getLatest());
             assertEquals("SensorData readings timed out", api.getConnectionError());
+            api.original(Samples.original(), SystemClock.elapsedRealtime() - 1500, AfferFree.METRICS_SERVICE);
+            assertEquals("metrics_service", api.getLatest().getString(AfferFree.SOURCE));
+            api.original(Samples.original(), SystemClock.elapsedRealtime() - 2501, AfferFree.METRICS_SERVICE);
+            assertNull(api.getLatest());
+            assertEquals("MetricsService readings timed out", api.getConnectionError());
             api.original(Samples.original(), SystemClock.elapsedRealtime() - 750);
             assertNull(api.getLatest());
             assertEquals("USB readings timed out", api.getConnectionError());

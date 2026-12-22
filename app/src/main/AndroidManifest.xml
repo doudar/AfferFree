@@ -3,10 +3,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="com.onepeloton.permission.METRICS_SERVICE" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <queries>
         <package android:name="com.peloton.service.SensorData" />
         <package android:name="com.onepeloton.affernetservice" />
+        <package android:name="com.onepeloton.workoutservices.app" />
     </queries>
     <permission android:name="org.afferfree.permission.BIKE" android:protectionLevel="normal" />
     <application android:label="AfferFree" android:icon="@drawable/ic_bike"
@@ -34,7 +36,7 @@
             android:permission="org.afferfree.permission.BIKE">
             <meta-data android:name="org.afferfree.MANAGES_AFFERNET" android:value="true" />
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Read original Bike sensors through SensorData and maintain access while waiting for equipment." />
+                android:value="Read original Bike sensors through SensorData or MetricsService and maintain access while waiting for equipment." />
             <intent-filter>
                 <action android:name="org.afferfree.client.EQUIPMENT" />
                 <action android:name="org.afferfree.client.USB" />
