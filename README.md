@@ -6,7 +6,7 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. 
 
 | Machine | Live metrics | Motor commands | Connections |
 | --- | --- | --- | --- |
-| Original Bike (V1) | Cadence, watts, resistance, sensor ADC when available | Manual resistance knob | Built-in serial via SensorData on RB1VO/RB1VQ tablets, or dedicated FTDI USB serial |
+| Original Bike (V1) | Cadence, watts, resistance, sensor ADC when available | Manual resistance knob | SensorData on RB1VO/RB1VQ and [G700/PLTN-ATR](docs/EQUIPMENT.md#built-in-serial-port) tablets, or dedicated FTDI USB serial |
 | Bike+ (Titan) | Cadence, watts, resistance, targets, motor position | Resistance, target power, position, homing and calibration | USB `317e:a005` |
 | Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Speed and incline targets, belt stop | USB `317e:a004` |
 
@@ -26,7 +26,9 @@ adb -s DEVICE shell am start -n org.afferfree/.Dashboard
 
 Launch once after installation so Android can deliver boot broadcasts. Closing the dashboard leaves the sticky foreground service running. Boot, unlock and package updates reuse the same service. After a force-stop, launch it again. Startup polls for metrics and sends no motor commands.
 
-On an original Bike tablet, leave SensorData installed and unlock the tablet. AfferFree selects it automatically when there is no selected USB controller. **Only one reader can hold the built-in serial port.** Close other apps using the sensors. If two consecutive reads fail while AfferFree holds the passive binding, it releases the binding and asks Android once to stop the Affernet service. Other clients can keep it running.
+On an original Bike tablet, leave SensorData installed and unlock the tablet. AfferFree selects it automatically when there is no selected USB controller. On a shared G700 tablet with no platform setting, AfferFree needs a complete Bike reading before it identifies the machine. This fallback leaves Affernet alone.
+
+**Only one reader can hold the built-in serial port.** Close other apps using the sensors. If two consecutive reads fail while AfferFree holds the passive binding, it releases the binding and asks Android once to stop the Affernet service. Other clients can keep it running.
 
 For USB, attach one supported controller and grant access when prompted. For a dedicated original Bike FTDI adapter, choose AfferFree from Android's USB chooser. A selected USB controller takes priority. Access may need to be granted again after unplugging.
 

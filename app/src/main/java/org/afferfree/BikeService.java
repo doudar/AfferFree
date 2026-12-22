@@ -16,7 +16,9 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.os.UserManager;
+import android.provider.Settings;
 
+import org.afferfree.SensorDataLink.Support;
 import org.afferfree.client.AfferFree;
 import org.afferfree.client.IAfferFree;
 import org.afferfree.protocol.BikeSession;
@@ -59,7 +61,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     private volatile SensorDataLink sensorData;
     // One attempt per internal serial session, even when SensorData reconnects.
     private volatile PassiveBikeBinding stock;
-    private volatile boolean sensorMode;
+    private volatile Support sensorMode = Support.NONE;
     private volatile BikeSession session;
     private volatile V1Session serialBike;
     private volatile TreadSession serialTread;
@@ -101,7 +103,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     private void foreground(boolean connected) {
         if (stopped || !started) return;
-        String text = connected || sensorMode ? message : getString(R.string.waiting);
+        String text = connected || usesSensorData() ? message : getString(R.string.waiting);
         if (online == connected && text.equals(notificationText)) return;
         notificationText = text;
         online = connected;
@@ -113,13 +115,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 .setContentText(text)
                 .setContentIntent(dashboard).setOnlyAlertOnce(true).setOngoing(true).build();
         if (Build.VERSION.SDK_INT >= 29) {
-            int type = Build.VERSION.SDK_INT >= 34 && (!connected || sensorMode)
+            int type = Build.VERSION.SDK_INT >= 34 && (!connected || usesSensorData())
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                     : ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
             try {
                 startForeground(1, status, type);
             } catch (SecurityException e) {
-                if (Build.VERSION.SDK_INT < 34 || !connected || sensorMode) throw e;
+                if (Build.VERSION.SDK_INT < 34 || !connected || usesSensorData()) throw e;
                 foreground(false);
             }
         } else {
@@ -156,7 +158,8 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 }
             }
             if (stopped) return;
-            if (sensorData != null && stock == null) {
+            // A missing platform allows a read-only probe, never an Affernet bind or stop.
+            if (sensorData != null && sensorMode == Support.ORIGINAL && stock == null) {
                 stock = new PassiveBikeBinding(getApplicationContext());
                 if (!stopped && stock.bind()) {
                     // Let the stock service complete its initial probe before the first serial request.
@@ -165,7 +168,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 }
                 if (stopped) return;
             }
-            trace.stage(sensorMode ? "sensor-data" : "poll");
+            trace.stage(usesSensorData() ? "sensor-data" : "poll");
             if (session != null) {
                 BikeStatus status = session.poll();
                 if (stopped) return;
@@ -179,12 +182,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 awaitingSensor = sensorData != null;
                 V1Status status = sensorData == null ? serialBike.poll() : sensorData.poll();
                 if (stopped) return;
-                if (awaitingSensor) stock.receivedReading();
+                if (stock != null) stock.receivedReading();
                 awaitingSensor = false;
+                if (machine == Machine.NONE) machine = Machine.BIKE;
                 bikeData = status;
                 connected();
-                api.original(status, received, sensorMode ? AfferFree.SENSOR_DATA : AfferFree.USB);
-                if (!sensorMode) usbApi.original(status, received);
+                api.original(status, received, usesSensorData() ? AfferFree.SENSOR_DATA : AfferFree.USB);
+                if (!usesSensorData()) usbApi.original(status, received);
                 original.publish(new V1Parcel(status)::write);
                 delay = V1.INTERVAL_MS;
             } else if (serialTread != null) {
@@ -211,7 +215,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 releaseStock();
             }
             // Space out attempts to claim a busy USB interface or serial service.
-            if (machine == Machine.PLUS || sensorMode) {
+            if (machine == Machine.PLUS || usesSensorData()) {
                 delay = retryMs;
                 retryMs = Math.min(8000, retryMs * 2);
             }
@@ -225,9 +229,11 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     private boolean open(UsbDevice device) throws IOException {
         trace.stage("discovery");
-        sensorMode = device == null && SensorDataLink.supports(Build.MODEL);
-        if (sensorMode) {
-            machine = Machine.BIKE;
+        sensorMode = device == null ? SensorDataLink.select(Build.MODEL, manager != null,
+                () -> Settings.Global.getString(getContentResolver(), "peloton_platform")) : Support.NONE;
+        if (sensorMode != Support.ORIGINAL) releaseStock();
+        if (usesSensorData()) {
+            machine = sensorMode == Support.ORIGINAL ? Machine.BIKE : Machine.NONE;
             requestedId = -1;
             if (!getSystemService(UserManager.class).isUserUnlocked()) {
                 releaseStock();
@@ -237,7 +243,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 return false;
             }
             trace.openingSensorData();
-            if (!SensorDataLink.available(this)) throw new IOException("Bike SensorData unavailable");
+            if (!SensorDataLink.available(this, sensorMode)) throw new IOException("Bike SensorData unavailable");
             message = "Connecting to Bike SensorData";
             // The I/O executor can finish unbinding just after the service is destroyed.
             sensorData = new SensorDataLink(getApplicationContext());
@@ -296,19 +302,19 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         boolean first = received < 0;
         received = SystemClock.elapsedRealtime();
         if (first) {
-            message = sensorMode ? "Bike connected via SensorData" : machine.label + " connected";
+            message = usesSensorData() ? "Bike connected via SensorData" : machine.label + " connected";
             main.post(() -> foreground(fresh()));
         }
     }
 
     private boolean fresh() {
-        long limit = sensorMode ? AfferFree.SENSOR_DATA_MAX_AGE_MS : AfferFree.MAX_AGE_MS;
+        long limit = usesSensorData() ? AfferFree.SENSOR_DATA_MAX_AGE_MS : AfferFree.MAX_AGE_MS;
         return !stopped && received >= 0 && SystemClock.elapsedRealtime() - received <= limit;
     }
 
     Machine machine() { return machine; }
-    boolean usesSensorData() { return sensorMode; }
-    private String usbMessage() { return sensorMode ? getString(R.string.waiting) : message; }
+    boolean usesSensorData() { return sensorMode != Support.NONE; }
+    private String usbMessage() { return usesSensorData() ? getString(R.string.waiting) : message; }
     V1Status bike() { return fresh() ? bikeData : null; }
     @Override public TreadParcel tread() { return fresh() ? treadData : null; }
     @Override public BikeStatus snapshot() { return fresh() ? last : null; }
@@ -403,6 +409,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         serialBike = null;
         serialTread = null;
         sensorData = null;
+        if (sensorMode == Support.PROBE) machine = Machine.NONE;
         platform = null;
         prism = null;
         clearReadings();

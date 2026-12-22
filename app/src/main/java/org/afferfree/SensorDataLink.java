@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 /** One original Bike sensor session. Only the service I/O thread binds, polls and unbinds. */
 final class SensorDataLink implements ServiceConnection, AutoCloseable {
@@ -49,9 +50,17 @@ final class SensorDataLink implements ServiceConnection, AutoCloseable {
 
     SensorDataLink(Context context) { this.context = context; }
 
-    // The same service package can ship on equipment that does not use the original Bike protocol.
-    static boolean supports(String model) {
-        return model != null && model.toUpperCase(Locale.ROOT).matches("(?:PLTN-)?RB1V[OQ](?:-[0-9]+)?");
+    enum Support { NONE, ORIGINAL, PROBE }
+
+    // Called only when no USB controller was selected. A G700 tablet can also be fitted to a Bike+.
+    static Support select(String model, boolean usbChecked, Supplier<String> readPlatform) {
+        if (model == null) return Support.NONE;
+        String tablet = model.toUpperCase(Locale.ROOT);
+        if (tablet.matches("(?:PLTN-)?RB1V[OQ](?:-[0-9]+)?")) return Support.ORIGINAL;
+        if (!tablet.contains("G700") && !tablet.startsWith("PLTN-ATR")) return Support.NONE;
+        String platform = readPlatform.get();
+        if (platform == null || platform.trim().isEmpty()) return usbChecked ? Support.PROBE : Support.NONE;
+        return "v1".equalsIgnoreCase(platform.trim()) ? Support.ORIGINAL : Support.NONE;
     }
 
     static Intent intent() {
@@ -59,9 +68,14 @@ final class SensorDataLink implements ServiceConnection, AutoCloseable {
                 .addCategory("com.peloton.sensor.category.BIKE").setComponent(SERVICE);
     }
 
-    static boolean available(Context context) {
-        ResolveInfo resolved = context.getPackageManager().resolveService(intent(), 0);
-        return resolved != null && resolved.serviceInfo != null && resolved.serviceInfo.exported;
+    static boolean available(Context context, Support support) {
+        // Explicit intents skip filter matching. For a probe, require the stock component to
+        // advertise the BIKE action/category as well. The actual bind stays explicit.
+        Intent request = intent();
+        if (support == Support.PROBE) request.setComponent(null).setPackage(PACKAGE);
+        ResolveInfo resolved = context.getPackageManager().resolveService(request, 0);
+        return resolved != null && resolved.serviceInfo != null && resolved.serviceInfo.exported
+                && PACKAGE.equals(resolved.serviceInfo.packageName) && SERVICE.getClassName().equals(resolved.serviceInfo.name);
     }
 
     void connect() throws IOException {
