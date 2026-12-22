@@ -9,7 +9,7 @@ public final class TreadStatus {
     private final byte[] packet;
     private final ByteBuffer data;
     public final int speed, incline, targetSpeed, targetIncline, maxSpeed, maxIncline;
-    public final int state, scState, key, person, rpm, controls, health;
+    public final int state, scState, scStateRaw, lockState, key, person, rpm, controls, health;
     public final String firmware, scFirmware;
 
     public TreadStatus(byte[] frame, boolean requireFooter) {
@@ -50,6 +50,9 @@ public final class TreadStatus {
             case 0xdd -> 3;
             default -> 0;
         };
+        scStateRaw = u8(128);
+        // Byte 205 is the controller's sleep/lock flag: 0 awake and unlocked, 1-3 sleeping or locked.
+        lockState = u8(205);
         key = u8(134);
         rpm = u8(153);
         controls = u8(195) & 15;

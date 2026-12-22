@@ -13,11 +13,21 @@
         <TextView style="@style/Label.Section" android:id="@+id/metrics_title" android:text="@string/metrics"/>
         <LinearLayout style="@style/Panel" android:id="@+id/readings" android:orientation="horizontal" android:paddingVertical="22dp">
             <LinearLayout style="@style/Column">
-                <TextView style="@style/Reading" android:id="@+id/watts" android:textColor="#C2F861"/>
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical">
+                    <Button android:id="@+id/speed_down" style="@style/Step" android:text="−"/>
+                    <TextView style="@style/Reading" android:id="@+id/watts" android:layout_marginHorizontal="10dp" android:textColor="#C2F861"/>
+                    <Button android:id="@+id/speed_up" style="@style/Step" android:text="+"/>
+                </LinearLayout>
                 <TextView style="@style/Label" android:id="@+id/first_label" android:text="@string/power"/>
             </LinearLayout>
             <LinearLayout style="@style/Column">
-                <TextView style="@style/Reading" android:id="@+id/rpm" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical">
+                    <Button android:id="@+id/grade_down" style="@style/Step" android:text="−"/>
+                    <TextView style="@style/Reading" android:id="@+id/rpm" android:layout_marginHorizontal="10dp"/>
+                    <Button android:id="@+id/grade_up" style="@style/Step" android:text="+"/>
+                </LinearLayout>
                 <TextView style="@style/Label" android:id="@+id/second_label" android:text="@string/rpm"/>
             </LinearLayout>
             <LinearLayout style="@style/Column">

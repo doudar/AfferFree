@@ -81,7 +81,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private Machine displayed;
     private boolean bound, sending, displayedSensor;
     private Action selected;
-    private Button command, send;
+    private Button command, send, speedDown, speedUp, gradeDown, gradeUp;
     private EditText value;
     private TextView range, state, hint, watts, rpm, resistance, details;
     private TextView firstLabel, secondLabel, thirdLabel, controller, actionTitle, actionHint;
@@ -98,6 +98,10 @@ public final class Dashboard extends Activity implements ServiceConnection {
         });
         command = findViewById(R.id.command);
         send = findViewById(R.id.send);
+        speedDown = findViewById(R.id.speed_down);
+        speedUp = findViewById(R.id.speed_up);
+        gradeDown = findViewById(R.id.grade_down);
+        gradeUp = findViewById(R.id.grade_up);
         value = findViewById(R.id.value);
         range = findViewById(R.id.range);
         state = findViewById(R.id.state);
@@ -126,6 +130,39 @@ public final class Dashboard extends Activity implements ServiceConnection {
                     .setItems(labels, (dialog, i) -> select(actions[i])).show();
         });
         send.setOnClickListener(v -> sendSelected());
+        speedDown.setOnClickListener(v -> step(Prism.Control.SPEED, -10));
+        speedUp.setOnClickListener(v -> step(Prism.Control.SPEED, 10));
+        gradeDown.setOnClickListener(v -> step(Prism.Control.INCLINE, -5));
+        gradeUp.setOnClickListener(v -> step(Prism.Control.INCLINE, 5));
+    }
+
+    /** Quick test buttons beside the Tread readings: speed ±1 mph, incline ±0.5%. */
+    private void step(Prism.Control control, int deltaTenths) {
+        BikeService controller = bike;
+        TreadParcel t = controller == null ? null : controller.tread();
+        if (t == null) return;
+        boolean speed = control == Prism.Control.SPEED;
+        int current = t.value(speed ? TreadParcel.TARGET_SPEED : TreadParcel.TARGET_INCLINE);
+        int maximum = t.value(speed ? TreadParcel.MAX_SPEED : TreadParcel.MAX_INCLINE);
+        int limit = maximum > 0 ? maximum : 125;
+        int target = current + deltaTenths;
+        target = speed ? Math.max(5, Math.min(limit, target)) : Math.max(0, Math.min(limit, target));
+        if (target == current) return;
+        final int targetTenths = target;
+        String label = getString(speed ? R.string.speed_label : R.string.grade_label);
+        writes.execute(() -> {
+            String result;
+            try {
+                controller.adjust(control, targetTenths);
+                result = getString(R.string.sent, label);
+            } catch (IllegalStateException | IllegalArgumentException e) {
+                result = e.getMessage();
+            }
+            String feedback = result;
+            ui.post(() -> {
+                if (!isDestroyed()) Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     @Override protected void onSaveInstanceState(Bundle saved) {
@@ -199,6 +236,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         if (controls && (selected.tread != null) != tread) select(tread ? Action.GRADE : Action.RESISTANCE);
         readings.setVisibility(machine == Machine.NONE ? View.GONE : View.VISIBLE);
         metricsTitle.setVisibility(readings.getVisibility());
+        for (Button b : new Button[] {speedDown, speedUp, gradeDown, gradeUp})
+            b.setVisibility(tread ? View.VISIBLE : View.GONE);
         firstLabel.setText(tread ? R.string.speed_label : R.string.power);
         secondLabel.setText(tread ? R.string.grade_label : R.string.rpm);
         thirdLabel.setText(tread ? R.string.key_label : R.string.resistance);

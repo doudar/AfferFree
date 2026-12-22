@@ -8,9 +8,51 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. 
 | --- | --- | --- | --- |
 | Original Bike (V1) | Cadence, watts, resistance, sensor ADC when available | Manual resistance knob | Built-in serial via SensorData on RB1VO/RB1VQ tablets, or dedicated FTDI USB serial |
 | Bike+ (Titan) | Cadence, watts, resistance, targets, motor position | Resistance, target power, position, homing and calibration | USB `317e:a005` |
-| Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Speed and incline targets, belt stop | USB `317e:a004` |
+| Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known, LEDs, dials and centre button | Speed and incline targets, belt stop, dials, jump buttons, Tread Lock, LED state | USB `317e:a004` |
 
 **Hardware status** — Experimental. A separate Android app received [live SensorData readings on a stationary original Bike](docs/EQUIPMENT.md#hardware-verification). A [Bike+ tester](https://github.com/doudar/AfferFree/issues/1) reported working USB telemetry. Original Bike readings under load, the FTDI adapter and physical Tread operation still need verification. Tread+ (Aurora) uses a different controller.
+
+## Tread controls, Tread Lock and display sync
+
+The Prism Tread connection exposes the machine's physical controls, Tread Lock and control lights
+alongside live metrics. These paths were verified on a Tread (`PLTN-TTR01`, Prism USB `317e:a004`)
+with the stock Peloton stack disabled.
+
+- **Physical dials and jump buttons.** Rotating the right dial changes the speed target by 0.1 mph
+  per detent; rotating the left dial changes the incline target by 0.5 % grade per detent. The
+  encoder fields are 2-bit quadrature states, so one detent is a full four-quarter-step cycle. The
+  controller firmware performs the centre jump buttons itself (next whole mph and next whole percent
+  grade); the service records the button press as user activity but does not add a second software
+  step, so one press produces one jump. Incline changes do not require runner detection; starting a
+  stopped belt from the dial requires the safety key and runner detection. Software commands
+  (Binder 45/46) still never start a stopped belt.
+- **Tread Lock.** After 45 seconds without input the service sends the controller's lock request
+  (`0xF71824F4`, payload 0). A full-screen passcode pad (`Enter Tread Lock Passcode`) is shown
+  whenever the controller reports locked. The default passcode is `1843`; override it with the
+  `pin` string in the `tread_lock` SharedPreferences file. Only a correct passcode arms an unlock,
+  and the service never unlocks automatically. Unlock requests (`0xF71824F4`, payload 1) are
+  retried for up to 6 seconds while the smartcard wakes, because the controller ignores unlock
+  requests while its smartcard is asleep. The lock is software-only on the tested Tread
+  (`PLTN-TTR01`): it stops the belt and blocks restarting but produces no audible mechanical click.
+  The lock screen is an Android `TYPE_APPLICATION_OVERLAY` window, so grant "Display over other
+  apps" once (`adb shell appops set org.afferfree SYSTEM_ALERT_WINDOW allow`) or from Android
+  settings.
+- **Activity and in-class state.** Poll requests (`0xF7F602F4`) carry the firmware activity flag
+  (1) after physical dial/button input, keypad taps, belt motion, software adjustments and unlock
+  requests, and 0 otherwise. The in-class state request (`0xF72733F4`) is sent with 0, matching
+  Peloton's default outside a class with locked-screen sleep enabled.
+- **Display, LEDs and sleep.** Android screen on and off broadcasts are forwarded with Peloton's
+  screen command (`0xF72834F4`, 1 = on, 0 = off). When the display turns off, the service dims the
+  three control LEDs through the LED state commands (`0xF71D29F4`, `0xF71B27F4`, `0xF71C28F4`,
+  payload colour/intensity/style), turns them off, then asks the smartcard to sleep. When the
+  display turns on it wakes the smartcard and restores the LEDs. This keeps the dial and stop-button
+  lights off while the display is off and starts as soon as Android reports the screen off.
+- **Motor frames.** Speed and incline requests use the Tread's one-byte data area. Incline targets
+  are accepted without runner detection, matching the machine's own incline dial.
+- **Local test controls.** For bench testing, the Dashboard includes `−` / `+` buttons beside the
+  speed and grade readings (speed in 1 mph steps, grade in 0.5 % steps). Status-byte changes are
+  logged as `AfferFreeTread: changed <offset>:<old>-><new>` and control state transitions are
+  printed when the debug build is used.
 
 ## Install and start
 
