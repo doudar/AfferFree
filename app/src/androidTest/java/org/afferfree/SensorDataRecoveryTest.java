@@ -2,6 +2,7 @@ package org.afferfree;
 
 import android.os.Bundle;
 
+import org.afferfree.SensorDataLink.Support;
 import org.afferfree.SensorDataTest.Mode;
 import org.afferfree.client.AfferFree;
 import org.afferfree.client.IAfferFree;
@@ -26,17 +27,23 @@ public class SensorDataRecoveryTest {
         final ArrayBlockingQueue<Bundle> events = new ArrayBlockingQueue<>(4);
 
         Ride(Mode mode, boolean passive) throws Exception {
+            this(mode, passive, Support.ORIGINAL);
+        }
+
+        Ride(Mode mode, boolean passive, Support support) throws Exception {
             sensor = new SensorDataTest.Fake(mode);
             stock = new PassiveBikeBindingTest.Fake(passive ? PassiveBikeBindingTest.Mode.CONNECTED
                     : PassiveBikeBindingTest.Mode.DENIED);
             SensorDataLink link = new SensorDataLink(sensor);
             link.connect();
-            PassiveBikeBinding binding = new PassiveBikeBinding(stock);
-            assertEquals(passive, binding.bind());
+            if (support == Support.ORIGINAL) {
+                PassiveBikeBinding binding = new PassiveBikeBinding(stock);
+                assertEquals(passive, binding.bind());
+                set("stock", binding);
+            }
             // Start at the first poll after discovery. The test tablet has no physical Bike.
             set("sensorData", link);
-            set("sensorMode", true);
-            set("stock", binding);
+            set("sensorMode", support);
             api.subscribe(this);
             Method tick = BikeService.class.getDeclaredMethod("tick");
             tick.setAccessible(true);
@@ -61,6 +68,23 @@ public class SensorDataRecoveryTest {
         @Override public void close() throws Exception {
             api.unsubscribe(this);
             service.onDestroy();
+        }
+    }
+
+    @Test public void sharedTabletProbeRequiresACompleteRoundAndStaysReadOnly() throws Exception {
+        try (Ride ride = new Ride(Mode.WRONG_CHECKSUM, false, Support.PROBE)) {
+            assertEquals(Machine.NONE, ride.service.machine());
+            assertNull(ride.api.getLatest());
+            assertTrue(ride.events.isEmpty());
+            assertEquals(1, ride.sensor.releases);
+        }
+        try (Ride ride = new Ride(Mode.GOOD, false, Support.PROBE)) {
+            assertEquals(AfferFree.SENSOR_DATA, ride.next().getString(AfferFree.SOURCE));
+            assertEquals(86, ride.next().getInt(AfferFree.RPM));
+            assertEquals(Machine.BIKE, ride.service.machine());
+            assertEquals(1, ride.sensor.bindings);
+            assertNull(IAfferFree.Stub.asInterface(ride.service.onBind(AfferFree.usbIntent())).getLatest());
+            assertThrows(IllegalStateException.class, () -> ride.api.setResistance(25));
         }
     }
 

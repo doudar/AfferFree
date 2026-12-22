@@ -12,11 +12,16 @@ Connect one supported controller or dedicated serial adapter. AfferFree checks t
 
 ### Built-in serial port
 
-On RB1VO and RB1VQ models (including `PLTN-RB1VO-2`), AfferFree waits for user unlock and binds explicitly to `com.peloton.service.SensorData/com.peloton.sensor.SensorService`. The intent uses action `android.intent.action.peloton.SensorData` and category `com.peloton.sensor.category.BIKE`. This separate, preinstalled service has access to the internal serial port. AfferFree needs no root access, system signature or changes to serial port permissions.
+RB1VO and RB1VQ tablets (including `PLTN-RB1VO-2`) support the original Bike directly. G700 and PLTN-ATR tablets can also run on a Bike+. When no USB controller is selected, AfferFree checks the Android global setting `peloton_platform` on these shared tablets.
+
+- `v1` selects the original Bike. Any other nonblank value, including `titan`, disables the internal Bike reader.
+- If the setting is missing or blank and the USB check completed without a controller, AfferFree tries a read-only SensorData connection. The stock component must advertise the Bike action and category. AfferFree identifies the Bike only after a complete valid reading. It never binds to or stops Affernet in this mode.
+
+AfferFree waits for user unlock and binds explicitly to `com.peloton.service.SensorData/com.peloton.sensor.SensorService`. The intent uses action `android.intent.action.peloton.SensorData` and category `com.peloton.sensor.category.BIKE`. This separate, preinstalled service has access to the internal serial port. AfferFree needs no root access, system signature or changes to serial port permissions.
 
 Keep the port free for SensorData. On the tested Bike, the stock reader held `/dev/ttyO0` exclusively. [A report from an RB1VQ owner](https://github.com/doudar/AfferFree/issues/3) describes Peloton's home app rebinding Affernet about every 30 seconds. Recreating that service can cause a fresh serial probe during a SensorData read.
 
-After connecting to SensorData and before the first read, AfferFree tries one passive binding to `com.onepeloton.affernetservice/.AffernetService` with the `com.onepeloton.affernetservice.IV1Interface` action. Android can start the service. AfferFree waits up to two seconds for the binding. Once connected, it allows two seconds for the initial probe and keeps the service alive across launcher rebinds. AfferFree registers no sensor callback and sends no Binder requests to Affernet. SensorData can still work when Affernet is absent or access is denied.
+On dedicated Bike tablets or a G700/PLTN-ATR reporting `v1`, AfferFree tries one passive binding after connecting to SensorData and before the first read. It binds to `com.onepeloton.affernetservice/.AffernetService` with the `com.onepeloton.affernetservice.IV1Interface` action. Android can start the service. AfferFree waits up to two seconds for the binding. Once connected, it allows two seconds for the initial probe and keeps the service alive across launcher rebinds. AfferFree registers no sensor callback and sends no Binder requests to Affernet. SensorData can still work when Affernet is absent or access is denied.
 
 Once SensorData has returned a complete reading, a timeout or invalid reply discards the entire round. AfferFree retries once on the same connection after 50 ms, even if Affernet is unavailable. The retry requests each field in sequence with fresh request IDs. A valid reading resets the miss count. An initial read failure, a lost binding or a second consecutive miss goes through the normal disconnect and reconnect path.
 
@@ -45,7 +50,7 @@ An explicit FTDI calibration-table read requests indices 0 through 30 using `F7 
 
 ### Hardware verification
 
-A stationary `PLTN-RB1VO-2` on Android 11 with SensorData 2.8.3016 delivered cadence, watts, manual resistance and ADC to a [separate Android test client](ANDROID.md#original-bike-hardware-check) about twice a second. The USB-only binding stayed empty. With the port already in use, the equipment binding reported a timeout. Readings while pedaling, RB1VQ hardware, FTDI and calibration-table reads still need physical verification.
+A stationary `PLTN-RB1VO-2` on Android 11 with SensorData 2.8.3016 delivered cadence, watts, manual resistance and ADC to a [separate Android test client](ANDROID.md#original-bike-hardware-check) about twice a second. The USB-only binding stayed empty. With the port already in use, the equipment binding reported a timeout. Readings while pedaling, RB1VQ and G700/PLTN-ATR hardware, FTDI and calibration-table reads still need physical verification.
 
 ## Tread
 
