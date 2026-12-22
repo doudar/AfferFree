@@ -8,6 +8,12 @@ AfferFree uses one source of readings at a time. A selected USB controller takes
 
 Connect one supported controller or dedicated serial adapter. AfferFree checks the controller identity before using the Bike+ or Tread protocol. It considers a generic FTDI adapter only after Android grants access. Unplugging a controller discards its readings. No command is retried on a new connection.
 
+On G700 and PLTN-ATR tablets, a selected Titan USB controller (`317e:a005`)
+keeps the Bike+ path even while USB permission is pending. After the Titan
+handshake and a live reading, AfferFree reports both actual and target
+resistance. Grupetto uses that feedback for ANT+ FE-C. The ANT+ channel
+runs in Grupetto. AfferFree needs the USB connection to control the Bike+.
+
 ## Original Bike
 
 ### Built-in serial port

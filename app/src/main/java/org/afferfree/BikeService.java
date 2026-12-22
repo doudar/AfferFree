@@ -237,8 +237,10 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         trace.stage("discovery");
         boolean fallback = tryMetrics;
         tryMetrics = false;
-        sensorMode = device == null ? SensorDataLink.select(Build.MODEL, manager != null,
-                () -> Settings.Global.getString(getContentResolver(), "peloton_platform")) : Support.NONE;
+        Machine usb = device != null ? Machine.usb(device.getVendorId(), device.getProductId())
+                : manager != null ? Machine.NONE : null;
+        sensorMode = SensorDataLink.select(Build.MODEL, usb,
+                () -> Settings.Global.getString(getContentResolver(), "peloton_platform"));
         if (sensorMode != Support.ORIGINAL) releaseStock();
         if (internalBike()) {
             machine = sensorMode == Support.ORIGINAL ? Machine.BIKE : Machine.NONE;
@@ -279,7 +281,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             message = getString(R.string.waiting);
             return false;
         }
-        machine = Machine.usb(device.getVendorId(), device.getProductId());
+        machine = usb;
         if (!manager.hasPermission(device)) {
             trace.stage("permission-required");
             retryMs = 1000;

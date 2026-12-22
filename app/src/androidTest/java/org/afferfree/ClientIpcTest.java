@@ -126,15 +126,27 @@ public class ClientIpcTest implements ServiceConnection, BikeBinder.Controller, 
             result(4);
             assertNull(simulated.getLatest());
 
-            active = Machine.PLUS;
+            // A Titan taking over from read-only metrics must supply both resistance
+            // values. Grupetto uses the target as feedback for its ANT+ trainer.
+            active = Machine.usb(0x317e, 0xa005);
             simulated.plus(Samples.plus(), SystemClock.elapsedRealtime());
             Bundle plus = result(3);
             assertEquals(AfferFree.USB, plus.getString(AfferFree.SOURCE));
+            assertEquals(AfferFree.BIKE_PLUS, plus.getString(AfferFree.MACHINE));
+            assertEquals(43, plus.getInt(AfferFree.RESISTANCE));
+            assertEquals(46, plus.getInt(AfferFree.TARGET_RESISTANCE));
+            assertTrue(plus.getLong(AfferFree.SEQUENCE) > metrics.getLong(AfferFree.SEQUENCE));
             assertEquals(220.25, plus.getDouble(AfferFree.WATTS), 0);
             assertEquals(2301, plus.getInt(AfferFree.MOTOR_POSITION));
             assertEquals(Arrays.toString(Control.RESISTANCE.encode(42)), writes.remove());
             assertEquals(Arrays.toString(Control.POWER.encode(230)), writes.remove());
             assertEquals(Arrays.toString(Control.POWER_OFF.encode(null)), writes.remove());
+            active = Machine.NONE;
+            simulated.offline();
+            result(4);
+            assertNull(simulated.getLatest());
+            assertThrows(IllegalStateException.class, () -> simulated.setResistance(42));
+            assertTrue(writes.isEmpty());
 
             active = Machine.TREAD;
             simulated.treadmill(Samples.treadmill(System.currentTimeMillis(), 1, 0), true,

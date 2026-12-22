@@ -139,25 +139,35 @@ public class SensorDataTest {
 
     @Test public void onlySharedTabletsNeedThePlatformSetting() {
         for (String model : new String[]{"PLTN-RB1VO-2", "PLTN-RB1VO", "PLTN-RB1VQ", "RB1VQ"}) {
-            assertEquals(model, Support.ORIGINAL, SensorDataLink.select(model, false, () -> {
+            assertEquals(model, Support.ORIGINAL, SensorDataLink.select(model, null, () -> {
                 throw new AssertionError("Dedicated Bike does not require platform lookup");
             }));
         }
         for (String model : new String[]{"PLTN-TTR01", "Pixel 9", "RB1VO-test", "", null}) {
-            assertEquals(model, Support.NONE, SensorDataLink.select(model, true, () -> "v1"));
-            assertEquals(model, Support.NONE, SensorDataLink.select(model, true, () -> null));
+            assertEquals(model, Support.NONE, SensorDataLink.select(model, Machine.NONE, () -> "v1"));
+            assertEquals(model, Support.NONE, SensorDataLink.select(model, Machine.NONE, () -> null));
+        }
+    }
+
+    @Test public void g700WithTitanSkipsBothInternalReadersBeforePlatformLookup() {
+        Machine titan = Machine.usb(0x317e, 0xa005);
+        assertEquals(Machine.PLUS, titan);
+        for (String model : new String[]{"G700", "PLTN-ATR01"}) {
+            assertEquals(Support.NONE, SensorDataLink.select(model, titan, () -> {
+                throw new AssertionError("Titan USB already identifies the Bike+");
+            }));
         }
     }
 
     @Test public void sharedTabletProbesOnlyWhenNoPlatformOrControllerIdentifiesTheMachine() {
         for (String model : new String[]{"g700", "G700-cross", "PLTN-ATR01", "pltn-atr99"}) {
-            assertEquals(model, Support.ORIGINAL, SensorDataLink.select(model, true, () -> " V1 "));
+            assertEquals(model, Support.ORIGINAL, SensorDataLink.select(model, Machine.NONE, () -> " V1 "));
             for (String platform : new String[]{"titan", " TITAN ", "prism", "prism-l", "caesar", "aurora", "other"}) {
-                assertEquals(platform, Support.NONE, SensorDataLink.select(model, true, () -> platform));
+                assertEquals(platform, Support.NONE, SensorDataLink.select(model, Machine.NONE, () -> platform));
             }
             for (String platform : new String[]{null, "", "  "}) {
-                assertEquals(model, Support.PROBE, SensorDataLink.select(model, true, () -> platform));
-                assertEquals(model, Support.NONE, SensorDataLink.select(model, false, () -> platform));
+                assertEquals(model, Support.PROBE, SensorDataLink.select(model, Machine.NONE, () -> platform));
+                assertEquals(model, Support.NONE, SensorDataLink.select(model, null, () -> platform));
             }
         }
     }
