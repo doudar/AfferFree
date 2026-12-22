@@ -1,6 +1,7 @@
 package org.afferfree;
 
 import android.os.Bundle;
+import android.os.SystemClock;
 
 import org.afferfree.SensorDataLink.Support;
 import org.afferfree.SensorDataTest.Mode;
@@ -56,6 +57,12 @@ public class SensorDataRecoveryTest {
             field.set(service, value);
         }
 
+        boolean metricsNext() throws Exception {
+            Field field = BikeService.class.getDeclaredField("tryMetrics");
+            field.setAccessible(true);
+            return field.getBoolean(service);
+        }
+
         @Override public void onMetrics(Bundle sample) { events.offer(sample); }
         @Override public void onDisconnected() { events.offer(Bundle.EMPTY); }
 
@@ -86,6 +93,41 @@ public class SensorDataRecoveryTest {
             assertNull(IAfferFree.Stub.asInterface(ride.service.onBind(AfferFree.usbIntent())).getLatest());
             assertThrows(IllegalStateException.class, () -> ride.api.setResistance(25));
         }
+    }
+
+    @Test public void failedProbeCanHandOffToReadOnlyMetricsAndReturnToSensorData() throws Exception {
+        MetricsLinkTest.Fake app = new MetricsLinkTest.Fake();
+        try (Ride ride = new Ride(Mode.WRONG_CHECKSUM, false, Support.PROBE)) {
+            assertEquals(1, ride.sensor.releases);
+            assertTrue(ride.metricsNext());
+            assertEquals(Machine.NONE, ride.service.machine());
+            // Substitute the package-scoped connection that discovery would open on a G700.
+            MetricsLink link = new MetricsLink(app);
+            link.connect();
+            long start = SystemClock.elapsedRealtime();
+            app.publish(MetricsLinkTest.event(187.25, 78, 39.0));
+            long end = SystemClock.elapsedRealtime();
+            ride.set("metrics", link);
+            Bundle frame = ride.next();
+            long received = frame.getLong(AfferFree.RECEIVED_MS);
+            assertTrue(received >= start && received <= end);
+            assertEquals(AfferFree.METRICS_SERVICE, frame.getString(AfferFree.SOURCE));
+            assertEquals(Machine.BIKE, ride.service.machine());
+            assertEquals(187.25, ride.service.bike().watts(), 0);
+            assertEquals(78, frame.getInt(AfferFree.RPM));
+            assertEquals(39, frame.getInt(AfferFree.RESISTANCE));
+            assertFalse(frame.containsKey(AfferFree.ADC));
+            assertNull(IAfferFree.Stub.asInterface(ride.service.onBind(AfferFree.usbIntent())).getLatest());
+            assertThrows(IllegalStateException.class, () -> ride.api.setResistance(25));
+            app.connection.onServiceDisconnected(app.component);
+            assertSame(Bundle.EMPTY, ride.next());
+            assertTrue(app.removed.await(2, TimeUnit.SECONDS));
+            assertNull(ride.api.getLatest());
+            assertFalse(ride.metricsNext());
+            assertEquals(Machine.NONE, ride.service.machine());
+            assertTrue(ride.stock.events.isEmpty());
+        }
+        assertEquals(Arrays.asList(3, 4), app.requests);
     }
 
     @Test public void missingAdcDoesNotDisconnectOrMixSamples() throws Exception {
@@ -136,6 +178,7 @@ public class SensorDataRecoveryTest {
         try (Ride ride = new Ride(Mode.TIME_OUT, true)) {
             assertEquals(1, ride.sensor.commands.size());
             assertEquals(1, ride.sensor.releases);
+            assertFalse(ride.metricsNext()); // Finish the passive binding recovery first.
             assertNull(ride.api.getLatest());
             assertTrue(ride.events.isEmpty());
         }

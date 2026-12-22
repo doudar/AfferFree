@@ -65,6 +65,8 @@ final class PassiveBikeBinding implements ServiceConnection, AutoCloseable {
         misses = 0;
     }
 
+    boolean awaitingRetry() { return bound && connected && misses == 1; }
+
     /** Keep the first miss across a reconnect. Return true only on the one stop attempt. */
     boolean missedReading() {
         if (!bound) return false;

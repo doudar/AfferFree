@@ -43,6 +43,7 @@ final class ServiceApi extends IAfferFree.Stub {
         Bundle sample = last;
         if (isFresh(sample)) return null;
         if (sample == null) return status.get();
+        if (METRICS_SERVICE.equals(sample.getString(SOURCE))) return "MetricsService readings timed out";
         return SENSOR_DATA.equals(sample.getString(SOURCE)) ? "SensorData readings timed out" : "USB readings timed out";
     }
 

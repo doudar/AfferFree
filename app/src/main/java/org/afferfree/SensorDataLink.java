@@ -52,14 +52,16 @@ final class SensorDataLink implements ServiceConnection, AutoCloseable {
 
     enum Support { NONE, ORIGINAL, PROBE }
 
-    // Called only when no USB controller was selected. A G700 tablet can also be fitted to a Bike+.
-    static Support select(String model, boolean usbChecked, Supplier<String> readPlatform) {
+    // A selected controller (including Titan before the USB grant) owns the connection.
+    // NONE records an empty scan. A missing USB manager cannot authorize a G700 probe.
+    static Support select(String model, Machine usb, Supplier<String> readPlatform) {
+        if (usb != null && usb != Machine.NONE) return Support.NONE;
         if (model == null) return Support.NONE;
         String tablet = model.toUpperCase(Locale.ROOT);
         if (tablet.matches("(?:PLTN-)?RB1V[OQ](?:-[0-9]+)?")) return Support.ORIGINAL;
         if (!tablet.contains("G700") && !tablet.startsWith("PLTN-ATR")) return Support.NONE;
         String platform = readPlatform.get();
-        if (platform == null || platform.trim().isEmpty()) return usbChecked ? Support.PROBE : Support.NONE;
+        if (platform == null || platform.trim().isEmpty()) return usb == Machine.NONE ? Support.PROBE : Support.NONE;
         return "v1".equalsIgnoreCase(platform.trim()) ? Support.ORIGINAL : Support.NONE;
     }
 

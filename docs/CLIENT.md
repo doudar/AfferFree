@@ -6,7 +6,7 @@ Use the `client` Android library from a service, activity or another process. Th
 
 | Intent | Action | Readings |
 | --- | --- | --- |
-| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB or original Bike SensorData |
+| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData or MetricsService |
 | `AfferFree.usbIntent()` | `org.afferfree.client.USB` | Direct USB only, compatible with 0.2.1 |
 
 Apps already compiled against 0.2.1 keep their USB-only binding. To use SensorData, rebuild with the newer AAR and use `AfferFree.intent()`. If your app requires direct USB, use `usbIntent()` when updating the library.
@@ -142,7 +142,7 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 | Constants | Bundle type | Meaning |
 | --- | --- | --- |
 | `MACHINE` | String | `BIKE`, `BIKE_PLUS` or `TREAD` |
-| `SOURCE` | String | `AfferFree.USB` (`"usb"`) or `AfferFree.SENSOR_DATA` (`"sensor_data"`, original Bike only) |
+| `SOURCE` | String | `AfferFree.USB` (`"usb"`), `AfferFree.SENSOR_DATA` (`"sensor_data"`) or `AfferFree.METRICS_SERVICE` (`"metrics_service"`). The last two are original Bike sources. |
 | `RECEIVED_MS` | long | Android elapsed realtime in ms when the service completed the reading |
 | `SEQUENCE` | long | Increasing counter within the service lifetime |
 | `RPM`, `RESISTANCE` | int | Bike crank rpm and resistance 0–100 |
@@ -155,7 +155,9 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 | `PERSON_PRESENT`, `SAFETY_KEY` | int | Tread sensor readings. A key value of 1 means present, 0 means removed |
 | `TREAD_LOCKED` | boolean | Tread lock when known. Absence means unknown |
 
-The SensorData reader collects four sequential measurements on the tested Bike, producing about two complete samples per second. `AfferFree.isFresh(sample)` checks the source and timestamp. The maximum age is 1,000 ms for SensorData and 500 ms for USB. Lost connections clear snapshots immediately.
+The SensorData reader collects four sequential measurements on the tested Bike, producing about two complete samples per second. `AfferFree.isFresh(sample)` checks the source and timestamp. The maximum age is 2,500 ms for MetricsService, 1,000 ms for SensorData and 500 ms for USB. Lost connections clear snapshots immediately.
+
+Keep the same subscription when the service switches readers. Check `SOURCE` for each sample. MetricsService reports cadence, watts and manual resistance at about one update per second. It supplies no ADC, motor targets or calibration data. Use the matching client library so freshness checks allow for this interval.
 
 ## Send motor commands with standalone AfferFree
 
