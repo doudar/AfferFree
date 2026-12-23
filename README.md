@@ -7,8 +7,8 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. 
 | Machine | Live metrics | Motor commands | Connections |
 | --- | --- | --- | --- |
 | Original Bike (V1) | Cadence, watts, resistance, sensor ADC when available | Manual resistance knob | Dedicated FTDI USB serial, built-in SensorData or read-only MetricsService on supported tablets |
-| Bike+ (Titan) | Cadence, watts, resistance, targets, motor position | Resistance, target power, position, homing and calibration | USB `317e:a005` |
-| Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Speed and incline targets, belt stop | USB `317e:a004` |
+| Bike+ (Titan) | Cadence, watts, resistance, targets, motor position | Resistance, verified Titan 5.11 power follow, homing and calibration | USB `317e:a005` |
+| Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Guarded speed and incline targets on 2.50 and 2.74, belt stop | USB `317e:a004` |
 | Tread (Prism L/B) | Experimental speed, incline and safety telemetry | None | USB `317e:a00e` or `317e:a00f` |
 | FlatIron | Experimental cadence, watts, estimated resistance, brake position and state | None | FTDI USB `317e:a00b` |
 | Tread+ (Aurora) | [Diagnostics only](docs/EQUIPMENT.md#tread-aurora) | None | Platform or Aurora Refresh `317e:a008` |

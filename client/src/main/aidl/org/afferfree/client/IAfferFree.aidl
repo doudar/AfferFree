@@ -14,6 +14,7 @@ interface IAfferFree {
     void setResistance(int percent);
     void setTargetPower(int watts);
     void stopTargetPower();
+    // Reserved for compatibility. Direct position writes are unsupported.
     void setMotorPosition(int position);
     void homeMotor();
     void calibrateBike();

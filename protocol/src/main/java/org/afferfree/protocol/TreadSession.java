@@ -52,10 +52,11 @@ public final class TreadSession implements AutoCloseable {
         if (platform == null || closed) throw new IOException("No identified Prism controller");
         try {
             byte[] reply = Exchange.request(port, Prism.poll(), platform.statusSize, Prism.TIMEOUT_MS, now);
-            last = new TreadStatus(reply, platform.supports(Prism.VALID_FOOTERS), variant,
-                    platform.supports(Prism.SLEEP_LOCK), variant && platform.supports(Prism.ADC_CALIBRATION));
+            last = new TreadStatus(reply, platform, variant);
             received = now.getAsLong();
-            if (last.speed == 0 && last.targetSpeed == 0) waitingForStop = false;
+            if (last.sleepLock() >= 0 && last.health == 0 && last.speed == 0 && last.targetSpeed == 0) {
+                waitingForStop = false;
+            }
             return last;
         } catch (IOException | IllegalArgumentException e) {
             platform = null;
@@ -76,12 +77,14 @@ public final class TreadSession implements AutoCloseable {
             if (command == Prism.Control.SPEED && waitingForStop) {
                 throw new IllegalStateException("Waiting for the Tread to confirm a stop");
             }
-            if (last == null || now.getAsLong() - received > TimeUnit.MILLISECONDS.toNanos(500)) {
+            long age = now.getAsLong() - received;
+            if (last == null || age < 0 || age > TimeUnit.MILLISECONDS.toNanos(500)) {
                 throw new IllegalStateException("Waiting for fresh Tread data");
             }
-            if (!platform.supports(Prism.SLEEP_LOCK) || !platform.supports(Prism.VALID_FOOTERS)) {
+            if (last.sleepLock() < 0) {
                 throw new IllegalStateException("Controller cannot confirm Tread Lock");
             }
+            if (last.health != 0) throw new IllegalStateException("Check Tread controller health");
             command.checkState(tenths, last.sleepLock(), last.key, last.state, last.scState,
                     last.personDetection(), last.person, last.speed, last.targetSpeed,
                     command == Prism.Control.SPEED ? last.maxSpeed : last.maxIncline);

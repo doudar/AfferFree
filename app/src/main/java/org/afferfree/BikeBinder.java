@@ -41,7 +41,7 @@ final class BikeBinder extends Binder {
     private static Control control(int code) {
         return switch (code) {
             case 7 -> Control.RESISTANCE;
-            case 19 -> Control.POSITION;
+            case 19 -> throw new IllegalStateException(Control.POSITION_UNSUPPORTED);
             case 21 -> Control.CALIBRATE;
             case 41 -> Control.HOME;
             case 50 -> Control.STALL;

@@ -121,18 +121,18 @@ The original **Prism** uses USB `317e:a004` at 115,200 baud. On Android, a missi
 | 139 | Safety line |
 | 152–153 | Motor rpm field. The compatibility reader uses the low byte |
 | 195 | Control flags in the low nibble |
-| 201 | Health in the low seven bits |
-| 202–205 | Sleep and lock state when bit 7 is present. Zero is awake and unlocked |
+| 201–204 | Independent 32-bit health flags on confirmed layouts |
+| 205 | Unsigned sleep and lock status when supported. Zero is awake and unlocked |
 
 ### Prism versions and motor requests
 
-The table above describes the 2.4.490 layout. For L/B, first seen in 3.x, the reader uses little-endian board hardware at 12–15 and health at 201–204. Bit 7 adds a one-byte lock at 205. Bit 9 adds two little-endian ADC shorts and a flag after the optional lock. The public dual-knob feature also requires tablet ODM SKU `PLTN-RTR01`, available on Android 12 or newer.
+For L/B, first seen in 3.x, the reader uses little-endian board hardware at 12–15 and health at 201–204. Bit 7 adds a one-byte lock at 205. Bit 9 adds two little-endian ADC shorts and a flag after the optional lock. The public dual-knob feature also requires tablet ODM SKU `PLTN-RTR01`, available on Android 12 or newer.
 
-The original `a004` product spans different decoders. Bit 7 alone cannot select a layout. With bytes `00 01 00 00 00` at 201–205 the 2.4.490 interpretation reports a nonzero lock and 3.x reports health 256 with lock zero. The app retains the existing conservative lock interpretation and motor format on `a004` until firmware-identified captures establish the mapping. The sampled 2.4.444 and 3.x services declare motor length 1. The 2.4.490 format below declares 64. The app never retries a command with another length.
+Original Prism (`a004`) requires checked identification and a matching checked smartcard report for 2.50 or 2.74 to decode the full health and lock fields. Bit 7 advertises the lock independently. An unknown layout, an unchecked report or an absent capability leaves the lock unknown. A controller reporting health flags with an unlocked status remains ineligible for adjustments. These versions also expose event count, log flags, maximum idle interval and watchdog resets. They do not enable L/B calibration fields.
 
 The speed operation is `F70915F4` and incline is `F70A16F4`. Both carry the target in byte 16 and a zero-padded data length of 64. An 84-byte reply must match the command and header. For checked replies, require a little-endian sum at 76 and final word at 80. A failed request invalidates the direct session. Control requests are never retried automatically.
 
-AfferFree translates Binder transactions 45 and 46 and the client library's speed and incline methods into direct USB requests. Adjustments require a fresh checked report with the advertised lock field, the safety key, a ready controller and a runner when person detection is enabled. Firmware without the lock field can still provide readings and accept a stop request. AfferFree never changes the PIN, overrides the key, enables a locked belt or starts a stopped belt remotely.
+AfferFree translates Binder transactions 45 and 46 and the client library's speed and incline methods into direct USB requests. Adjustments require zero health flags and a fresh checked report with the advertised lock field, the safety key, a ready controller and a runner when person detection is enabled. Firmware without the lock field can still provide readings and accept a stop request. AfferFree never changes the PIN, overrides the key, enables a locked belt or starts a stopped belt remotely.
 
 A stop request blocks further positive speed requests on that connection until the Tread reports both actual and target speed at zero and then reports a local restart. A second stop request can always pass.
 

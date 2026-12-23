@@ -32,7 +32,7 @@ public final class Main {
     public static void main(String[] args) {
         try {
             run(args);
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             System.err.println(e.getMessage());
             System.exit(1);
         } catch (InterruptedException e) {
@@ -53,6 +53,7 @@ public final class Main {
                     Tread commands: speed MPH, incline PERCENT, stop-belt
                     Bike+ commands:""");
             for (Control c : Control.values()) {
+                if (c == Control.POSITION) continue;
                 System.out.println("  " + c.name().toLowerCase(Locale.ROOT).replace('_', '-')
                         + (c.takesValue() ? " " + c.min + ".." + c.max : ""));
             }
@@ -116,6 +117,12 @@ public final class Main {
                 }
                 try (BikeSession session = open(args[1])) {
                     session.send(c, value);
+                    if (c.powerControl()) {
+                        System.err.println("Controller confirmed " + c);
+                        BikeStatus verified = session.snapshot();
+                        if (verified != null) print(verified);
+                        return;
+                    }
                     System.err.println("Wrote " + c + " once. No acknowledgement expected.");
                     if (c != Control.SLEEP) {
                         Thread.sleep(Titan.INTERVAL_MS);
@@ -333,8 +340,9 @@ public final class Main {
 
     private static void print(BikeStatus s) {
         System.out.printf(Locale.ROOT, "%s  %3d rpm  %7.2f W  resistance %d -> %d  step %d  "
-                        + "power mode %d / %d  state %d  errors %08x%n",
+                        + "power mode %d / %s W  follow resistance %s  state %d  errors %08x%n",
                 s.packetTime(), s.rpm, s.watts(), s.resistance, s.target, s.position,
-                s.powerMode, s.setPoint, s.system, s.errors);
+                s.powerMode, s.targetWatts == null ? "-" : s.targetWatts,
+                s.targetWatts == null ? "-" : s.powerTargetResistance, s.system, s.errors);
     }
 }

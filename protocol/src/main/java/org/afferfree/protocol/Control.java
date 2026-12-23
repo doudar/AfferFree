@@ -1,6 +1,5 @@
 package org.afferfree.protocol;
 
-import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.LocalDateTime;
@@ -8,14 +7,15 @@ import java.time.LocalDateTime;
 /** A single, validated controller write. Never retried on reconnect. */
 public enum Control {
     RESISTANCE(0x6459, 0, 100),
-    POSITION(0x5045, 0, 8000),
+    /** Kept for source compatibility. No position command can be encoded. */
+    POSITION(0x5045),
     HOME(0x786d),
     CALIBRATE(0x6257),
     STALL(0x7166, 0, 255),
-    POWER(0x7873, 0, 32767),
+    POWER(0x7873, 15, 800),
     POWER_OFF(0x7772),
     RAMP_UP(0x7974, 5, 100),
-    RAMP_DOWN(0x7a75, 5, 100),
+    RAMP_DOWN(0x7a75, 5, 10),
     MAX_RESISTANCE(0x7b76, 30, 100),
     MIN_RPM(0x7c77, 30, 120),
     IMMERSIVE(0x7d78, 0, 1),
@@ -26,6 +26,7 @@ public enum Control {
     WAKE(0x6055),
     SYNC_TIME(0x6d62);
 
+    public static final String POSITION_UNSUPPORTED = "Direct motor position is read-only";
     private final int pair;
     public final int min, max;
 
@@ -39,7 +40,18 @@ public enum Control {
 
     public boolean takesValue() { return max >= min; }
 
+    public boolean powerControl() {
+        return switch (this) {
+            case POWER, POWER_OFF, RAMP_UP, RAMP_DOWN, MAX_RESISTANCE, MIN_RPM -> true;
+            default -> false;
+        };
+    }
+
     public byte[] encode(Integer value) {
+        if (this == POSITION) throw new IllegalArgumentException(POSITION_UNSUPPORTED);
+        if (this == POWER && Integer.valueOf(0).equals(value)) {
+            throw new IllegalArgumentException("Use power-off to stop power mode");
+        }
         if (!takesValue()) {
             if (value != null) throw new IllegalArgumentException(name() + " takes no value");
             return this == SYNC_TIME ? clock(LocalDateTime.now()) : Titan.packet(pair);
@@ -48,7 +60,6 @@ public enum Control {
             throw new IllegalArgumentException(name() + " requires " + min + ".." + max);
         }
         return switch (this) {
-            case POSITION -> Titan.packet(pair, BigInteger.valueOf(value).toByteArray());
             case POWER -> Titan.packet(pair, value.byteValue(), (byte) (value >>> 8));
             default -> Titan.packet(pair, value.byteValue());
         };

@@ -138,8 +138,13 @@ public class ProtocolTest {
         assertArrayEquals(hex("f50026f6"), Titan.identify());
         assertArrayEquals(hex("f55259f6"), Titan.poll());
         assertArrayEquals(hex("f56459f6 2d"), Control.RESISTANCE.encode(45));
-        assertArrayEquals(hex("f55045f6 0080"), Control.POSITION.encode(128));
-        assertArrayEquals(hex("f55045f6 1f40"), Control.POSITION.encode(8000));
+        assertThrows(IllegalArgumentException.class, () -> Control.POSITION.encode(128));
+        assertThrows(IllegalArgumentException.class, () -> Control.POSITION.encode(8000));
+        assertArrayEquals(hex("f57873f6 0f00"), Control.POWER.encode(15));
+        assertArrayEquals(hex("f57873f6 2003"), Control.POWER.encode(800));
+        assertArrayEquals(hex("f57a75f6 05"), Control.RAMP_DOWN.encode(5));
+        assertArrayEquals(hex("f57a75f6 0a"), Control.RAMP_DOWN.encode(10));
+        assertThrows(IllegalArgumentException.class, () -> Control.POWER.encode(0));
         assertArrayEquals(hex("f57873f6 2c01"), Control.POWER.encode(300));
         assertArrayEquals(hex("f57772f6"), Control.POWER_OFF.encode(null));
         assertArrayEquals(hex("f5786df6"), Control.HOME.encode(null));
@@ -149,7 +154,10 @@ public class ProtocolTest {
         assertArrayEquals(hex("f56d62f6 1a0c130a 0f052301"),
                 Control.clock(java.time.LocalDateTime.parse("2026-12-19T10:15:05.291")));
         for (Control c : Control.values()) {
-            if (c.takesValue()) {
+            if (c == Control.POSITION) {
+                assertThrows(IllegalArgumentException.class, () -> c.encode(null));
+                assertThrows(IllegalArgumentException.class, () -> c.encode(0));
+            } else if (c.takesValue()) {
                 assertThrows(IllegalArgumentException.class, () -> c.encode(c.min - 1));
                 assertThrows(IllegalArgumentException.class, () -> c.encode(c.max + 1));
                 assertThrows(IllegalArgumentException.class, () -> c.encode(null));
@@ -192,6 +200,7 @@ public class ProtocolTest {
         byte[] reply = new byte[0];
         int offset;
         boolean offline, closed;
+        byte[] id = identity(), status = frame();
 
         @Override public void write(byte[] request) throws IOException {
             if (closed) throw new IOException("Closed");
@@ -199,8 +208,8 @@ public class ProtocolTest {
             writes.add(command);
             offset = 0;
             reply = switch (command) {
-                case "f50026f6" -> identity();
-                case "f55259f6" -> frame();
+                case "f50026f6" -> id;
+                case "f55259f6" -> status;
                 default -> new byte[0];
             };
         }
@@ -216,6 +225,90 @@ public class ProtocolTest {
         @Override public void close() { closed = true; }
     }
 
+    private static FakePort checkedTitan(int features) {
+        FakePort port = new FakePort();
+        ByteBuffer.wrap(port.id).putShort(26, (short) 11).put(32, (byte) features).putInt(252, 0xfeeddead);
+        for (int i = 0; i < 251; i++) port.id[251] += port.id[i];
+        ByteBuffer.wrap(port.status).putShort(14, (short) 11).put(240, (byte) 0);
+        return port;
+    }
+
+    @Test public void powerAndStopEachRequireOneNewMatchingReadback() throws Exception {
+        FakePort port = checkedTitan(0xff);
+        try (BikeSession bike = new BikeSession(port)) {
+            bike.connect();
+            bike.poll();
+            port.status[240] = 1;
+            bike.send(Control.POWER, 300);
+            assertEquals(Integer.valueOf(300), bike.snapshot().targetWatts);
+            assertThrows(IllegalStateException.class, () -> bike.send(Control.RESISTANCE, 50));
+            port.status[240] = 0; // Stale setpoint is still present when disabled.
+            bike.send(Control.POWER_OFF, null);
+            assertNull(bike.snapshot().targetWatts);
+            bike.send(Control.RESISTANCE, 50);
+            port.status[249] = 10;
+            bike.send(Control.RAMP_DOWN, 10);
+            assertEquals(10, bike.snapshot().rampDown);
+            assertEquals(List.of("f50026f6", "f55259f6", "f57873f62c01", "f55259f6",
+                    "f57772f6", "f55259f6", "f56459f632", "f57a75f60a", "f55259f6"), port.writes);
+        }
+    }
+
+    @Test public void wrongModeWattsOrRampAndLostReplyNeverResend() throws Exception {
+        for (int mode : new int[]{0, 1, 2}) {
+            FakePort port = checkedTitan(0xff);
+            try (BikeSession bike = new BikeSession(port)) {
+                bike.connect();
+                bike.poll();
+                port.status[240] = (byte) mode;
+                int watts = mode == 1 ? 299 : 300;
+                assertThrows(IllegalStateException.class, () -> bike.send(Control.POWER, watts));
+                assertEquals(4, port.writes.size());
+                assertEquals("f55259f6", port.writes.get(3));
+                bike.connect();
+                bike.poll();
+                assertEquals(6, port.writes.size());
+            }
+        }
+        FakePort port = checkedTitan(0xff);
+        try (BikeSession bike = new BikeSession(port)) {
+            bike.connect();
+            port.status[240] = 1;
+            assertThrows(IllegalStateException.class, () -> bike.send(Control.POWER_OFF, null));
+            assertThrows(IllegalStateException.class, () -> bike.send(Control.RAMP_DOWN, 5));
+            port.offline = true;
+            assertThrows(IOException.class, () -> bike.send(Control.POWER, 300));
+            assertNull(bike.snapshot());
+            assertThrows(IOException.class, () -> bike.send(Control.POWER, 300));
+            port.offline = false;
+            bike.connect();
+            bike.poll();
+            assertEquals(List.of("f50026f6", "f57772f6", "f55259f6", "f57a75f605", "f55259f6",
+                    "f57873f62c01", "f55259f6", "f50026f6", "f55259f6"), port.writes);
+        }
+    }
+
+    @Test public void invalidOrUnsupportedWritesStopBeforeTransport() throws Exception {
+        for (FakePort port : List.of(checkedTitan(0xff), checkedTitan(0xfd), new FakePort())) {
+            try (BikeSession bike = new BikeSession(port)) {
+                Titan platform = bike.connect();
+                for (int value = 0; value <= 8000; value += 8) {
+                    int counts = value;
+                    assertThrows(IllegalArgumentException.class, () -> bike.send(Control.POSITION, counts));
+                }
+                for (int watts : new int[]{0, 14, 801, 32767}) {
+                    assertThrows(IllegalArgumentException.class, () -> bike.send(Control.POWER, watts));
+                }
+                assertThrows(IllegalArgumentException.class, () -> bike.send(Control.RAMP_DOWN, 11));
+                if (!platform.is511() || !platform.supports(Titan.POWER_FOLLOW)) {
+                    assertThrows(IllegalArgumentException.class, () -> bike.send(Control.POWER, 300));
+                    assertThrows(IllegalArgumentException.class, () -> bike.send(Control.RAMP_DOWN, 8));
+                }
+                assertEquals(List.of("f50026f6"), port.writes);
+            }
+        }
+    }
+
     @Test public void unplugExpiryAndReconnectNeverReplayWrites() throws Exception {
         AtomicLong now = new AtomicLong();
         FakePort port = new FakePort();
@@ -226,7 +319,8 @@ public class ProtocolTest {
             now.addAndGet(501_000_000);
             assertNull(bike.snapshot());
             bike.send(Control.RESISTANCE, 42);
-            bike.send(Control.POWER, 300);
+            assertThrows(IllegalArgumentException.class, () -> bike.send(Control.POWER, 300));
+            assertThrows(IllegalArgumentException.class, () -> bike.send(Control.POSITION, 8));
             assertThrows(IllegalArgumentException.class, () -> bike.send(Control.SET_ERROR, 6));
             assertEquals(87, bike.poll().rpm);
             port.offline = true;
@@ -236,7 +330,7 @@ public class ProtocolTest {
             port.offline = false;
             bike.connect();
             assertEquals(87, bike.poll().rpm);
-            assertEquals(List.of("f50026f6", "f55259f6", "f56459f62a", "f57873f62c01",
+            assertEquals(List.of("f50026f6", "f55259f6", "f56459f62a",
                     "f55259f6", "f55259f6", "f50026f6", "f55259f6"), port.writes);
         }
         assertTrue(port.closed);

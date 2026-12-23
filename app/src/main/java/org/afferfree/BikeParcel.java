@@ -59,7 +59,7 @@ final class BikeParcel {
         p.writeInt(0); // legacy ADC
         p.writeInt(s.powerMode);
         p.writeInt(s.setPoint);
-        p.writeFloat(s.powerTarget);
+        p.writeFloat(s.powerTargetResistance);
         p.writeInt(s.powerState);
         p.writeInt(s.rampUp);
         p.writeInt(s.rampDown);

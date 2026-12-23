@@ -114,13 +114,14 @@ The target is the 2.4.490 Bike+ API. The service returns a nullable snapshot and
 | 8–13 | Firmware, packet bytes, packet time, motor start and end, calibration |
 | 14 | Nullable BikeData snapshot |
 | 15, 16 | Register or remove a callback using a strong binder followed by a client name string |
-| 19, 21, 41 | Stepper position, calibration, homing |
+| 19 | Direct motor position is unsupported. The transaction fails without a write. |
+| 21, 41 | Calibration, homing |
 | 23–27 | Sleep indication, latest error code, reset local error, sensor state, global report interval in ms |
 | 29–34 | Encoder, system state, error index, code, time and error array |
 | 35–39 | P, Q, frame and load-cell serials, load offset |
 | 42, 47, 49 | Request diagnostics, main-board serial or controller log via callbacks |
-| 50–52 | Stall threshold, power target, disable power auto-follow |
-| 53–56 | Ramp up, ramp down, maximum resistance, minimum RPM |
+| 50–52 | Stall threshold, power target (15–800 W), disable power auto-follow |
+| 53–56 | Ramp up (5–100), ramp down (5–10), maximum resistance, minimum RPM |
 | 57–61 | Immersive resistance, baseline, clear firmware errors, set error, test feature bit 0–4 |
 
 Callback descriptor `com.onepeloton.affernetservice.IBikeCallback` uses one-way transactions. Code 1 carries the same presence word and BikeData body as a snapshot. Code 2 carries a long error code, including 15 on connection loss. Code 3 reports estimated calibration progress, success as an int and a long error code. Codes 5 and 7 carry a presence word, size and byte array. Code 6 carries a serial string.

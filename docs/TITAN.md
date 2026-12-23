@@ -14,6 +14,8 @@ A tester reported control interface 0 (interrupt IN `82`) and data interface 1 (
 4. The Android service sets the controller clock, as the reference startup does. The desktop monitor skips the clock write. Neither path sends motion commands during discovery.
 5. Write `F5 52 59 F6` for each status sample. Use a 100 ms response deadline and a 33 ms delay between polls. The request is four bytes. The reply is 256 bytes. Both reference versions poll and validate the same boundary markers. No additional status checksum or authentication exchange was found in this path.
 
+Titan 5.11 identification requires a valid checksum and trailer before feature bits or hardware IDs can be used. A mismatch between a 5.11 identity and another status version closes the session. Earlier versions keep their existing identification checks.
+
 The live session accepts only complete replies to one request at a time. Timeout, excess data or bad markers invalidate the session. Reopening requires another platform check. Raw capture replay can also recover after lost bytes or concatenated frames. A write has no positive application-level acknowledgement. It is never queued for a future connection.
 
 ## Status layout
@@ -43,8 +45,8 @@ All multi-byte status fields below are big-endian. Signed int means 32 bits. Flo
 | 217, 219, 221 | 2 each | Zero, span and temperature counts |
 | 223, 227, 229 | 4, 2, 4 | Resistance offset float, position offset short and legacy resistance float |
 | 233, 235, 237 | 2, 2, 1 | Load version bytes, applied offset short and stall threshold |
-| 238, 239 | 1 each | Unused byte and log available flag in bit 0 |
-| 240, 241, 243 | 1, 2, 4 | Power auto-follow mode, unsigned set point and target resistance float |
+| 238, 239 | 1 each | Load-cell supplier ID on 5.11 and log available flag in bit 0 |
+| 240, 241, 243 | 1, 2, 4 | Power auto-follow mode, unsigned watts and floating-point target resistance |
 | 247–251 | 1 each | Power status, ramp up, ramp down, max resistance and minimum RPM |
 | 252 | 4 | `CC DD EE FF` |
 
@@ -61,13 +63,12 @@ Packets have a four-byte header `F5 xx yy F6` followed by 0–60 payload bytes. 
 | CLI operation | Pair | Payload |
 | --- | --- | --- |
 | resistance | `64 59` | One byte, 0–100 |
-| position | `50 45` | Minimal signed big-endian integer, 0–8000 in AfferFree |
 | home | `78 6D` | None |
 | calibrate | `62 57` | None |
 | stall | `71 66` | One byte |
-| power | `78 73` | Two bytes **little-endian**, 0–32767 using the factory build's range |
+| power | `78 73` | Two bytes **little-endian**, 15–800 W |
 | power-off | `77 72` | None |
-| ramp-up, ramp-down | `79 74`, `7A 75` | One byte, 5–100 |
+| ramp-up, ramp-down | `79 74`, `7A 75` | One byte, 5–100 up or 5–10 down |
 | max-resistance | `7B 76` | One byte, 30–100 |
 | min-rpm | `7C 77` | One byte, 30–120 |
 | immersive, baseline | `7D 78`, `7E 79` | One byte, 0/1 or 0–100. Require feature bit 3 |
@@ -75,7 +76,13 @@ Packets have a four-byte header `F5 xx yy F6` followed by 0–60 payload bytes. 
 | sleep, wake | `61 56`, `60 55` | None. 2.4.444 sends these, 2.4.490's corresponding method is empty |
 | sync-time | `6D 62` | Year modulo 100, month, day, hour, minute, second, then milliseconds as a little-endian short |
 
-For example, position 128 is `F5 50 45 F6 00 80`. The leading zero preserves the positive sign. A power target of 300 is `F5 78 73 F6 2C 01`, while the corresponding status bytes at 241 are `01 2C`. The newer build writes both low bytes of the supplied power target. The desktop and Android clients share the factory build's narrower range.
+Power targets and settings require checked Titan 5.11 identification and the power-follow feature. Use `power-off` to exit the mode. A zero-watt target is invalid. The explicit stop remains available to older controllers advertising power follow. The session reads back one fresh status after each power command. A mode, setpoint or configuration mismatch reports an unconfirmed result. No command is retried. Exit active power mode before setting ordinary resistance.
+
+### Motor position is read-only
+
+Use resistance levels for normal control. The dashboard and CLI omit direct position commands. The legacy and client methods reject them. Reported counts are feedback and cannot be passed back as command units. Fixed display bounds do not establish usable travel.
+
+Before enabling any direct control, verify firmware support, units, homing, direction, end stops and calibration offsets on a supervised bench. Check feedback timing, manual knob priority, conflicting control modes, stale samples, missing echoes and disconnects before considering a ride trial. Offline arithmetic alone cannot establish safe travel or watt accuracy.
 
 ## Diagnostics and service commands
 

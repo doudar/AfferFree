@@ -14,14 +14,29 @@ public final class BikeStatus {
     public final int calibration, angle, health, system, errorIndex, errors;
     public final boolean immersive;
     public final int baseline, powerMode, setPoint, powerState, rampUp, rampDown, maxResistance, minRpm;
+    public final int motorDriverId, loadCellId;
+    public final Integer targetWatts;
+    public final float powerTargetResistance;
+    /** Compatibility alias for powerTargetResistance. */
     public final float powerTarget;
     public final String firmware;
 
     public BikeStatus(byte[] frame, boolean formatV2, boolean homingV2) {
+        this(frame, formatV2, homingV2, null);
+    }
+
+    public BikeStatus(byte[] frame, Titan platform) {
+        this(frame, platform.supports(Titan.FORMAT_V2), platform.supports(Titan.HOMING_V2), platform);
+    }
+
+    private BikeStatus(byte[] frame, boolean formatV2, boolean homingV2, Titan platform) {
         if (frame.length != Titan.SIZE) throw new Titan.InvalidReply("status-length");
         data = ByteBuffer.wrap(frame.clone());
         if (data.getInt(0) != HEADER) throw new Titan.InvalidReply("status-header");
         if (data.getInt(252) != TRAILER) throw new Titan.InvalidReply("status-trailer");
+        if (platform != null) platform.checkStatusVersion(data);
+        motorDriverId = platform == null ? -1 : platform.motorDriverId;
+        loadCellId = platform != null && platform.is511() ? u8(238) : -1;
         this.formatV2 = formatV2;
         this.homingV2 = homingV2;
         firmware = data.getShort(12) + "." + data.getShort(14);
@@ -43,12 +58,23 @@ public final class BikeStatus {
         errors = data.getInt(120);
         powerMode = u8(240);
         setPoint = Short.toUnsignedInt(data.getShort(241));
-        powerTarget = data.getFloat(243);
+        targetWatts = powerMode == 1 ? setPoint : null;
+        powerTargetResistance = data.getFloat(243);
+        powerTarget = powerTargetResistance;
         powerState = u8(247);
         rampUp = u8(248);
         rampDown = u8(249);
         maxResistance = u8(250);
         minRpm = u8(251);
+    }
+
+    public String loadCellSupplier() {
+        return switch (loadCellId) {
+            case 1 -> "Charder";
+            case 2 -> "VPG";
+            case 3 -> "NMB";
+            default -> "unknown";
+        };
     }
 
     private int u8(int offset) { return Byte.toUnsignedInt(data.get(offset)); }

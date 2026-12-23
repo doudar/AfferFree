@@ -28,6 +28,7 @@ import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Diagnostics;
 import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
+import org.afferfree.protocol.TreadStatus;
 import org.afferfree.protocol.Titan;
 import org.afferfree.protocol.TreadSession;
 import org.afferfree.protocol.V1;
@@ -258,13 +259,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 publishBike(status, SystemClock.elapsedRealtime());
                 delay = V1.INTERVAL_MS;
             } else if (serialTread != null) {
-                boolean lockKnown = prism.supports(Prism.SLEEP_LOCK);
-                TreadParcel status = TreadParcel.direct(serialTread.poll(), System.currentTimeMillis(), lockKnown);
+                TreadStatus sample = serialTread.poll();
+                TreadParcel status = TreadParcel.direct(sample, System.currentTimeMillis());
                 if (stopped) return;
                 treadData = status;
                 connected();
-                api.treadmill(status, lockKnown, received);
-                usbApi.treadmill(status, lockKnown, received);
+                api.treadmill(sample, received);
+                usbApi.treadmill(sample, received);
                 treadmill.publish(status::write);
                 delay = Prism.INTERVAL_MS;
             }
@@ -456,14 +457,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public boolean supports(int feature) {
         Prism active = prism;
-        if (feature < 0 || feature > Prism.ADC_CALIBRATION) return false;
-        // The stock check uses ro.boot.product.hardware.sku, exposed publicly from API 31.
-        if (feature == Prism.DUAL_KNOB && (Build.VERSION.SDK_INT < 31 || !"PLTN-RTR01".equals(Build.ODM_SKU))) {
-            return false;
-        }
+        if (active == null) return false;
         TreadSession direct = serialTread;
-        if (feature == Prism.ADC_CALIBRATION && (direct == null || !direct.isVariant())) return false;
-        return active != null && active.supports(feature);
+        TreadParcel latest = treadData;
+        if (feature == Prism.SLEEP_LOCK && (latest == null || latest.value(TreadParcel.STATUS) < 0)) return false;
+        return active.supportsLegacy(feature, direct != null && direct.isVariant(),
+                Build.VERSION.SDK_INT >= 31 ? Build.ODM_SKU : null);
     }
 
     @Override public void adjust(Prism.Control command, int tenths) {

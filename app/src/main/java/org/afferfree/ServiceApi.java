@@ -10,6 +10,7 @@ import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
+import org.afferfree.protocol.TreadStatus;
 import org.afferfree.protocol.V1Status;
 
 import java.util.function.Supplier;
@@ -96,22 +97,39 @@ final class ServiceApi extends IAfferFree.Stub {
         b.putInt(RESISTANCE, s.resistance);
         b.putInt(TARGET_RESISTANCE, s.target);
         b.putInt(MOTOR_POSITION, s.position);
-        if (s.powerMode != 0) b.putInt(TARGET_WATTS, s.setPoint);
+        if (s.targetWatts != null) b.putInt(TARGET_WATTS, s.targetWatts);
+        if (s.motorDriverId >= 0) {
+            b.putInt(MOTOR_DRIVER_ID, s.motorDriverId);
+            b.putInt(LOAD_CELL_ID, s.loadCellId);
+            b.putInt(POWER_MODE, s.powerMode);
+            if (s.targetWatts != null && Float.isFinite(s.powerTargetResistance)) {
+                b.putFloat(POWER_TARGET_RESISTANCE, s.powerTargetResistance);
+            }
+        }
         publish(b);
     }
 
-    void treadmill(TreadParcel s, boolean lockKnown, long received) {
+    void treadmill(TreadStatus s, long received) {
         Bundle b = sample(TREAD, USB, received);
-        b.putDouble(SPEED_MPH, s.value(TreadParcel.SPEED) / 10.0);
-        b.putDouble(GRADE_PERCENT, s.value(TreadParcel.INCLINE) / 10.0);
-        b.putDouble(TARGET_SPEED_MPH, s.value(TreadParcel.TARGET_SPEED) / 10.0);
-        b.putDouble(TARGET_GRADE_PERCENT, s.value(TreadParcel.TARGET_INCLINE) / 10.0);
-        b.putDouble(MAX_SPEED_MPH, s.value(TreadParcel.MAX_SPEED) / 10.0);
-        b.putDouble(MAX_GRADE_PERCENT, s.value(TreadParcel.MAX_INCLINE) / 10.0);
-        b.putInt(MOTOR_RPM, s.value(TreadParcel.RPM));
-        b.putInt(SAFETY_KEY, s.value(TreadParcel.KEY));
-        if (lockKnown) b.putBoolean(TREAD_LOCKED, s.value(TreadParcel.LOCK) != 0);
-        b.putInt(PERSON_PRESENT, s.value(TreadParcel.PERSON));
+        b.putDouble(SPEED_MPH, s.speed / 10.0);
+        b.putDouble(GRADE_PERCENT, s.incline / 10.0);
+        b.putDouble(TARGET_SPEED_MPH, s.targetSpeed / 10.0);
+        b.putDouble(TARGET_GRADE_PERCENT, s.targetIncline / 10.0);
+        b.putDouble(MAX_SPEED_MPH, s.maxSpeed / 10.0);
+        b.putDouble(MAX_GRADE_PERCENT, s.maxIncline / 10.0);
+        b.putInt(MOTOR_RPM, s.rpm);
+        b.putInt(SAFETY_KEY, s.key);
+        if (s.sleepLock() >= 0) b.putBoolean(TREAD_LOCKED, s.sleepLock() != 0);
+        if (s.hasHealth) b.putInt(TREAD_HEALTH, s.health);
+        if (s.eventCount >= 0) {
+            b.putInt(TREAD_EVENT_COUNT, s.eventCount);
+            b.putInt(TREAD_LOG_FLAGS, s.logFlags);
+            b.putBoolean(TREAD_LOG_AVAILABLE, s.logAvailable());
+            b.putBoolean(TREAD_STOP_EVENT, s.stopEvent());
+            b.putInt(WATCHDOG_MAX_IDLE, s.watchdogMaxIdle);
+            b.putInt(WATCHDOG_RESETS, s.watchdogResets);
+        }
+        b.putInt(PERSON_PRESENT, s.person);
         publish(b);
     }
 
@@ -145,7 +163,9 @@ final class ServiceApi extends IAfferFree.Stub {
     @Override public void setResistance(int percent) { bike.send(Control.RESISTANCE, percent); }
     @Override public void setTargetPower(int watts) { bike.send(Control.POWER, watts); }
     @Override public void stopTargetPower() { bike.send(Control.POWER_OFF, null); }
-    @Override public void setMotorPosition(int position) { bike.send(Control.POSITION, position); }
+    @Override public void setMotorPosition(int position) {
+        throw new IllegalStateException(Control.POSITION_UNSUPPORTED);
+    }
     @Override public void homeMotor() { bike.send(Control.HOME, null); }
     @Override public void calibrateBike() { bike.send(Control.CALIBRATE, null); }
     @Override public void setSpeed(int tenthsMph) { tread.adjust(Prism.Control.SPEED, tenthsMph); }

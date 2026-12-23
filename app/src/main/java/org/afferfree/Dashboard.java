@@ -39,7 +39,6 @@ public final class Dashboard extends Activity implements ServiceConnection {
         CADENCE("Minimum update RPM", Control.MIN_RPM),
         IMMERSIVE("Immersive resistance (0 off, 1 on)", Control.IMMERSIVE),
         BASELINE("Immersive baseline", Control.BASELINE),
-        POSITION("Stepper position", Control.POSITION),
         STALL("Stall threshold", Control.STALL),
         HOME("Home motor", Control.HOME),
         CALIBRATE("Calibrate", Control.CALIBRATE),
@@ -315,7 +314,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
                 case 1 -> getString(R.string.key_in);
                 default -> "—";
             });
-            String lock = getString(bike == null || !bike.supports(Prism.SLEEP_LOCK) ? R.string.lock_unknown
+            String lock = getString(t.value(TreadParcel.STATUS) < 0 ? R.string.lock_unknown
                     : t.value(TreadParcel.LOCK) == 0 ? R.string.unlocked : R.string.locked);
             details.setText(getString(R.string.tread_details, decimal(t.value(TreadParcel.TARGET_SPEED)),
                     decimal(t.value(TreadParcel.TARGET_INCLINE)), lock, t.value(TreadParcel.RPM),
@@ -336,7 +335,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
             rpm.setText(s == null ? "—" : Integer.toString(s.rpm));
             resistance.setText(s == null ? "—" : Integer.toString(s.resistance));
             details.setText(s != null ? getString(R.string.details, s.target, s.position, s.load,
-                    s.powerMode == 0 ? "Off" : s.setPoint + " W", s.system, s.errors) : getString(R.string.no_data));
+                    s.powerMode == 0 ? "Off" : s.targetWatts == null ? "—" : s.targetWatts + " W", s.system, s.errors) : getString(R.string.no_data));
         }
     }
 

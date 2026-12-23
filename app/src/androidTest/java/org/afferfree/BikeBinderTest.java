@@ -101,6 +101,9 @@ public class BikeBinderTest {
         call(52, p -> {}, p -> {});
         assertArrayEquals(new byte[]{-11, 0x77, 0x72, -10}, write);
         write = null;
+        assertThrows(IllegalStateException.class, () -> call(19, p -> p.writeInt(1200), p -> {}));
+        call(54, p -> p.writeInt(11), p -> assertEquals(0, p.readInt()));
+        assertNull(write);
         call(53, p -> p.writeInt(4), p -> assertEquals(0, p.readInt()));
         assertNull(write);
         call(53, p -> p.writeInt(5), p -> assertEquals(1, p.readInt()));

@@ -92,7 +92,7 @@ public class SensorBinderTest {
     }
 
     @Test public void directTreadGettersCallbacksAndMotorRequests() throws Exception {
-        TreadParcel sample = Samples.treadmill(10000, 1, 0);
+        TreadParcel sample = TreadParcel.direct(Samples.treadmill(1, 0), 10000);
         List<byte[]> writes = new ArrayList<>();
         TreadBinder service = new TreadBinder(new TreadBinder.Controller() {
             @Override public TreadParcel tread() { return sample; }
@@ -118,6 +118,7 @@ public class SensorBinderTest {
                         case 17 -> assertEquals(61, in.readInt());
                         case 18 -> assertEquals(35, in.readInt());
                         case 31 -> assertEquals(1, in.readInt());
+                        case 69 -> assertEquals(256, in.readInt());
                         case 65, 74 -> assertEquals(0, in.readInt());
                         default -> in.readInt();
                     }
@@ -159,6 +160,30 @@ public class SensorBinderTest {
         }
     }
 
+    @Test public void checkedTitanReportsActualTargetAndPowerFollowIndependently() {
+        ServiceApi api = new ServiceApi(null, null);
+        try {
+            api.plus(Samples.titan(1), SystemClock.elapsedRealtime());
+            android.os.Bundle b = api.getLatest();
+            assertEquals(43, b.getInt(AfferFree.RESISTANCE));
+            assertEquals(46, b.getInt(AfferFree.TARGET_RESISTANCE));
+            assertEquals(2301, b.getInt(AfferFree.MOTOR_POSITION));
+            assertEquals(1, b.getInt(AfferFree.POWER_MODE));
+            assertEquals(325, b.getInt(AfferFree.TARGET_WATTS));
+            assertEquals(44.25f, b.getFloat(AfferFree.POWER_TARGET_RESISTANCE), 0f);
+            assertEquals(0, b.getInt(AfferFree.MOTOR_DRIVER_ID, -1));
+            assertEquals(255, b.getInt(AfferFree.LOAD_CELL_ID));
+            api.plus(Samples.titan(0), SystemClock.elapsedRealtime());
+            assertFalse(api.getLatest().containsKey(AfferFree.TARGET_WATTS));
+            assertFalse(api.getLatest().containsKey(AfferFree.POWER_TARGET_RESISTANCE));
+            api.plus(Samples.plus(), SystemClock.elapsedRealtime());
+            assertFalse(api.getLatest().containsKey(AfferFree.MOTOR_DRIVER_ID));
+            assertFalse(api.getLatest().containsKey(AfferFree.LOAD_CELL_ID));
+        } finally {
+            api.close();
+        }
+    }
+
     @Test public void unifiedMetricsAreDefensiveFreshAndScoped() {
         ServiceApi api = new ServiceApi(null, null);
         AtomicInteger deliveries = new AtomicInteger();
@@ -184,7 +209,12 @@ public class SensorBinderTest {
             api.plus(Samples.plus(), SystemClock.elapsedRealtime() - 501);
             assertNull(api.getLatest());
             assertEquals("USB readings timed out", api.getConnectionError());
-            api.treadmill(Samples.treadmill(99, 1, 1), false, SystemClock.elapsedRealtime());
+            api.treadmill(Samples.treadmill(1, -1), SystemClock.elapsedRealtime());
+            assertEquals(256, api.getLatest().getInt(AfferFree.TREAD_HEALTH));
+            assertEquals(7, api.getLatest().getInt(AfferFree.TREAD_EVENT_COUNT));
+            assertEquals(1, api.getLatest().getInt(AfferFree.TREAD_LOG_FLAGS));
+            assertTrue(api.getLatest().getBoolean(AfferFree.TREAD_LOG_AVAILABLE));
+            assertFalse(api.getLatest().getBoolean(AfferFree.TREAD_STOP_EVENT, true));
             assertEquals(AfferFree.USB, api.getLatest().getString(AfferFree.SOURCE));
             assertFalse(api.getLatest().containsKey(AfferFree.TREAD_LOCKED));
             assertFalse(api.getLatest().containsKey(AfferFree.RPM));

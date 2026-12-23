@@ -29,6 +29,14 @@ public class MainTest {
     }
 
     @Test public void rejectBadInputBeforeOpeningPort() {
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"send", "auto", "position", "100"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"encode", "position", "0"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"send", "auto", "power", "0"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"send", "auto", "ramp-down", "11"}));
         assertThrows(IOException.class, () -> Main.replay(new ByteArrayInputStream(new byte[255]), false));
         assertThrows(IllegalArgumentException.class,
                 () -> Main.run(new String[]{"send", "auto", "resistance", "101"}));
