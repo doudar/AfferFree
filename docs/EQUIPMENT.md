@@ -4,6 +4,8 @@ The Android service and desktop CLI use the same parsers. All offsets below are 
 
 ## Source selection
 
+AfferFree checks both `peloton_platform` and `peloton_platform_variant` on discovery and reconnect. Affernet 3.x reports FlatIron as a `titan` parent with a `flatiron` variant. That variant or USB `317e:a00b` selects the read-only FlatIron reader. A dedicated USB ID can also identify equipment when the setting is missing or `unknown`. If Android restricts either setting, the other key, dedicated USB devices and the original Bike tablet's SensorData path remain available.
+
 AfferFree uses one source of readings at a time. A supported USB controller takes priority when it agrees with the platform. A conflicting identity, a bootloader or a diagnostic-only platform prevents a USB connection. Without one, an original Bike tablet can use its built-in serial port through SensorData. If SensorData is unavailable or fails to recover, AfferFree tries read-only workout metrics. A lost connection clears the current reading.
 
 Connect one supported controller or dedicated serial adapter. AfferFree checks the controller identity before using the Bike+ or Tread protocol. It considers a generic FTDI adapter only after Android grants access. Unplugging a controller discards its readings. No command is retried on a new connection.

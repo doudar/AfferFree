@@ -42,10 +42,10 @@ import java.util.concurrent.TimeUnit;
 /** One equipment connection shared by all Binder clients and the dashboard. */
 public final class BikeService extends Service implements BikeBinder.Controller, TreadBinder.Controller {
     private static final String CHANNEL = "bike";
-    private static final String PLATFORM = "peloton_platform";
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean platformChanged;
-    private boolean observingPlatform, platformDiagnostics;
+    private int platformObservers;
+    private boolean platformDiagnostics;
     private volatile boolean readOnlyTread;
     private volatile FlatironSession flatiron;
     private volatile FlatironSession.Status flatData;
@@ -97,11 +97,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     @Override public void onCreate() {
         super.onCreate();
         manager = getSystemService(UsbManager.class);
-        try {
-            getContentResolver().registerContentObserver(Settings.Global.getUriFor(PLATFORM), false, platformObserver);
-            observingPlatform = true;
-        } catch (SecurityException ignored) {
-            // Recheck at discovery and reconnect on firmware that restricts observers.
+        for (String key : new String[]{Machine.PLATFORM, Machine.VARIANT}) {
+            try {
+                getContentResolver().registerContentObserver(Settings.Global.getUriFor(key), false, platformObserver);
+                platformObservers++;
+            } catch (SecurityException ignored) {
+                // Keep observing any readable key and recheck during discovery and reconnect.
+            }
         }
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Equipment connection", NotificationManager.IMPORTANCE_LOW));
@@ -188,12 +190,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 sensorMode = Support.NONE;
                 tryMetrics = false;
             }
-            if (platformDiagnostics && observingPlatform) return;
+            if (platformDiagnostics && platformObservers == 2) return;
             if (session == null && serialBike == null && serialTread == null && flatiron == null) {
                 boolean discovering = sensorData == null && metrics == null;
                 String name = null;
                 if (discovering) {
-                    name = Settings.Global.getString(getContentResolver(), PLATFORM);
+                    name = Machine.readPlatform(key -> Settings.Global.getString(getContentResolver(), key));
                     platformDiagnostics = selectDiagnostics(Machine.platform(name));
                     if (platformDiagnostics) return;
                 }
@@ -301,10 +303,10 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         tryMetrics = false;
         Machine usb = device != null ? Machine.usb(device.getVendorId(), device.getProductId())
                 : manager != null ? Machine.NONE : null;
-        Machine expected = Machine.platform(name);
-        if (usb != null && selectDiagnostics(usb)) return false;
+        Machine expected = Machine.controller(name, usb);
+        if (selectDiagnostics(expected)) return false;
         // A generic FTDI grant is not proof of the V1 protocol. Require the matching product.
-        if (device != null && expected != Machine.NONE && expected != usb) {
+        if (device != null && expected != usb) {
             selectDiagnostics(Machine.UNSUPPORTED);
             return false;
         }
@@ -557,7 +559,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public void onDestroy() {
         stopped = true;
-        if (observingPlatform) getContentResolver().unregisterContentObserver(platformObserver);
+        if (platformObservers > 0) getContentResolver().unregisterContentObserver(platformObserver);
         PassiveBikeBinding passive = stock;
         if (passive != null) passive.cancel();
         SensorDataLink sensor = sensorData;
