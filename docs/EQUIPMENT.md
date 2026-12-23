@@ -1,10 +1,12 @@
-# Original Bike and Tread protocols
+# Controller identification and protocols
 
 The Android service and desktop CLI use the same parsers. All offsets below are zero-based. The live transports are exclusive. Do not connect a second serial reader to a port in use by another service.
 
 ## Source selection
 
-AfferFree uses one source of readings at a time. A selected USB controller takes priority, even if opening it fails. Without one, an original Bike tablet can use its built-in serial port through SensorData. If SensorData is unavailable or fails to recover, AfferFree tries read-only workout metrics. A lost connection clears the current reading.
+AfferFree checks both `peloton_platform` and `peloton_platform_variant` on discovery and reconnect. Affernet 3.x reports FlatIron as a `titan` parent with a `flatiron` variant. That variant or USB `317e:a00b` selects the read-only FlatIron reader. A dedicated USB ID can also identify equipment when the setting is missing or `unknown`. If Android restricts either setting, the other key, dedicated USB devices and the original Bike tablet's SensorData path remain available.
+
+AfferFree uses one source of readings at a time. A supported USB controller takes priority when it agrees with the platform. A conflicting identity, a bootloader or a diagnostic-only platform prevents a USB connection. Without one, an original Bike tablet can use its built-in serial port through SensorData. If SensorData is unavailable or fails to recover, AfferFree tries read-only workout metrics. A lost connection clears the current reading.
 
 Connect one supported controller or dedicated serial adapter. AfferFree checks the controller identity before using the Bike+ or Tread protocol. It considers a generic FTDI adapter only after Android grants access. Unplugging a controller discards its readings. No command is retried on a new connection.
 
@@ -66,9 +68,41 @@ AfferFree releases the serial connection and passive binding before subscribing 
 
 The dashboard labels this source **MetricsService**. If the service sends nothing, try opening a Peloton ride. AfferFree allows five seconds for a first complete sample and six seconds between samples. If that window expires, it detaches the listener and retries from SensorData with the normal backoff. A selected USB controller takes priority at the next device check.
 
+## FlatIron
+
+The Android reader and CLI select `flatiron` only with USB `317e:a00b` for direct reads. The original Bike and FlatIron both use FTDI, with different setup and framing. FlatIron uses 115,200 baud. The only request is a ride-data read every 33 ms, with a 200 ms reply budget. The unencoded request holds a one-byte sequence, read type 0, category 2, command 0, length 0 and CRC-16/KERMIT (high byte first). COBS encoding, a zero terminator and padding produce a 64-byte write.
+
+A valid acknowledgement echoes the sequence, category and command with type 4 and a six-byte payload. The payload holds one byte of cadence, big-endian 16-bit brake position and whole watts, then a state byte. The [reader](../protocol/src/main/java/org/afferfree/protocol/FlatironSession.java) checks the checksum and range before publishing. It interpolates the 20-point resistance curve with session-local brake smoothing and hysteresis. Watts come directly from the packet, so readings can differ from the stock power filter.
+
+The CLI captures 13 decoded bytes per reply. Replay checks the CRC and estimates resistance without time-based smoothing. No brake, power-meter, reprogramming or reset commands are implemented. USB hardware verification is still needed.
+
+## Tread+ (Aurora)
+
+On Android, the service checks `Settings.Global["peloton_platform"]` before selecting a USB controller, including after boot, a grant or a reconnect. An explicit `aurora` or `aurora-` variant takes precedence over a shared G700 tablet and any USB grant. The FTDI IDs `0403:6001` and `0403:6015` alone cannot identify a Tread+. If the platform changes to Aurora, the service releases its previous reader. USB `317e:a008` identifies Aurora Refresh even when the platform setting is missing.
+
+**Live readings require an explicit `aurora` or `aurora-refresh` platform.** A dedicated USB ID alone enables diagnostics. Conflicting or simulated variants cannot start live readings. After unlock, AfferFree listens to the stock `IAuroraInterface` on the verified builds below. A G700 can also advertise `ITreadInterface`. That interface belongs to the standard Tread. AfferFree leaves Affernet running and does not open USB, bind SensorData or request an equipment change on Tread+.
+
+The first packet establishes a baseline. A later packet must advance the controller clock before the dashboard or [equipment binding](CLIENT.md#sample-fields) receives a reading. Repeated times cannot keep the reading alive. A service disconnect, malformed packet, time reversal or 2.5 seconds without progress clears it. The service releases the callback before retrying. Legacy Prism and USB-only clients stay offline.
+
+Speed and grade use tenths. Current and target readings remain separate. **The mph interpretation is provisional.** A zero unit code can be unset. Other unit codes, negative readings and values outside the supported range are withheld. Check the console units before relying on speed. No lock, key, person or motor state is inferred.
+
+With the belt stopped, open AfferFree. If no fresh readings are available, the dashboard shows the tablet, app and service versions, visible stock actions, MetricsService access and USB IDs with AfferFree’s own grants. Reopen the dashboard to refresh that information. A silent controller at rest is inconclusive.
+
+## Stock callback checks
+
+The dashboard refreshes service metadata on entry. **Check stock callback** uses the current Aurora subscription if available. Otherwise it requests one data callback from the installed stock package. The app checks the service component, version and Binder descriptor. It uses only register and unregister (transactions 1 and 2), sends the callback binder alone on 2.4.444 and includes its package name on newer builds. The caller waits at most 3.5 seconds. A silent controller at rest gives an inconclusive result. These checks publish no workout data and never request USB access.
+
+| Identity | Stock action in `com.onepeloton.affernetservice` | Expected data |
+| --- | --- | --- |
+| Aurora | `IAuroraInterface` | 68, 74, 76 or 79 TreadData fields. Live speed, grade and targets on confirmed platforms. The check shows raw speed and grade. |
+| Row / Caesar (`317e:a006`) | `ICaesarInterface` | 84 fields. Shows power and stroke rate. |
+| Phoenix (`317e:a00d`) | `phoenix.IPhoenixInterface` | Two length-prefixed 28-byte records. The 3.6.2 reader accepts two optional integer arrays and shows only their lengths. |
+
+The supported stock builds are 2.4.444, 2.4.490, 3.0.1, 3.4.1 and 3.6.2. Phoenix appears in the last two. Other versions get metadata only. V3 (`317e:a007`), the Aurora simulator and recognized bootloaders do not open a reader. The dashboard omits raw packets and identifiers from the callback. Row and Phoenix remain diagnostic only.
+
 ## Tread
 
-This implementation targets **Prism**, USB `317e:a004` at 115,200 baud. Tread+ (Aurora) has a different protocol.
+The original **Prism** uses USB `317e:a004` at 115,200 baud. On Android, a missing, restricted or unknown platform allows telemetry only. Adjustments require both `a004` and an explicit `prism` identity. Prism L (`317e:a00e`) and Prism B (`317e:a00f`) use the same envelopes for telemetry only. Tread+ uses a separate service contract.
 
 ### Discovery and polling
 
@@ -91,14 +125,18 @@ This implementation targets **Prism**, USB `317e:a004` at 115,200 baud. Tread+ (
 | 139 | Safety line |
 | 152–153 | Motor rpm field. The compatibility reader uses the low byte |
 | 195 | Control flags in the low nibble |
-| 201 | Health in the low seven bits |
-| 202–205 | Sleep and lock state when bit 7 is present. Zero is awake and unlocked |
+| 201–204 | Independent 32-bit health flags on confirmed layouts |
+| 205 | Unsigned sleep and lock status when supported. Zero is awake and unlocked |
 
-### Motor requests
+### Prism versions and motor requests
+
+For L/B, first seen in 3.x, the reader uses little-endian board hardware at 12–15 and health at 201–204. Bit 7 adds a one-byte lock at 205. Bit 9 adds two little-endian ADC shorts and a flag after the optional lock. The public dual-knob feature also requires tablet ODM SKU `PLTN-RTR01`, available on Android 12 or newer.
+
+Original Prism (`a004`) requires checked identification and a matching checked smartcard report for 2.50 or 2.74 to decode the full health and lock fields. Bit 7 advertises the lock independently. An unknown layout, an unchecked report or an absent capability leaves the lock unknown. A controller reporting health flags with an unlocked status remains ineligible for adjustments. These versions also expose event count, log flags, maximum idle interval and watchdog resets. They do not enable L/B calibration fields.
 
 The speed operation is `F70915F4` and incline is `F70A16F4`. Both carry the target in byte 16 and a zero-padded data length of 64. An 84-byte reply must match the command and header. For checked replies, require a little-endian sum at 76 and final word at 80. A failed request invalidates the direct session. Control requests are never retried automatically.
 
-AfferFree translates Binder transactions 45 and 46 and the client library's speed and incline methods into direct USB requests. Adjustments require a fresh checked report with the advertised lock field, the safety key, a ready controller and a runner when person detection is enabled. Firmware without the lock field can still provide readings and accept a stop request. AfferFree never changes the PIN, overrides the key, enables a locked belt or starts a stopped belt remotely.
+AfferFree translates Binder transactions 45 and 46 and the client library's speed and incline methods into direct USB requests. Adjustments require zero health flags and a fresh checked report with the advertised lock field, the safety key, a ready controller and a runner when person detection is enabled. Firmware without the lock field can still provide readings and accept a stop request. AfferFree never changes the PIN, overrides the key, enables a locked belt or starts a stopped belt remotely.
 
 A stop request blocks further positive speed requests on that connection until the Tread reports both actual and target speed at zero and then reports a local restart. A second stop request can always pass.
 

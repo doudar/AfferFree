@@ -138,6 +138,7 @@ public class ClientIpcTest implements ServiceConnection, BikeBinder.Controller, 
             assertTrue(plus.getLong(AfferFree.SEQUENCE) > metrics.getLong(AfferFree.SEQUENCE));
             assertEquals(220.25, plus.getDouble(AfferFree.WATTS), 0);
             assertEquals(2301, plus.getInt(AfferFree.MOTOR_POSITION));
+            assertThrows(IllegalStateException.class, () -> simulated.setMotorPosition(1000));
             assertEquals(Arrays.toString(Control.RESISTANCE.encode(42)), writes.remove());
             assertEquals(Arrays.toString(Control.POWER.encode(230)), writes.remove());
             assertEquals(Arrays.toString(Control.POWER_OFF.encode(null)), writes.remove());
@@ -149,11 +150,13 @@ public class ClientIpcTest implements ServiceConnection, BikeBinder.Controller, 
             assertTrue(writes.isEmpty());
 
             active = Machine.TREAD;
-            simulated.treadmill(Samples.treadmill(System.currentTimeMillis(), 1, 0), true,
+            simulated.treadmill(Samples.treadmill(1, 0, 0),
                     SystemClock.elapsedRealtime());
             Bundle tread = result(3);
             assertEquals(AfferFree.USB, tread.getString(AfferFree.SOURCE));
             assertEquals(AfferFree.TREAD, tread.getString(AfferFree.MACHINE));
+            assertEquals(0, tread.getInt(AfferFree.TREAD_HEALTH, -1));
+            assertFalse(tread.getBoolean(AfferFree.TREAD_LOCKED, true));
             assertEquals(6.1, tread.getDouble(AfferFree.SPEED_MPH), 0);
             assertEquals(3.5, tread.getDouble(AfferFree.GRADE_PERCENT), 0);
             assertFalse(tread.containsKey(AfferFree.WATTS));

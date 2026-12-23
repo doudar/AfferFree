@@ -189,13 +189,86 @@ public class EquipmentTest {
         }
     }
 
+    @Test public void variantHealthLockAndAdcLayoutIsReadOnly() throws Exception {
+        byte[] data = tread();
+        ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 513).putInt(201, 256)
+                .put(205, (byte) 0).putShort(206, (short) 123).putShort(208, (short) 1789).put(210, (byte) 1);
+        seal(data);
+        TreadStatus legacy = new TreadStatus(data, true);
+        assertEquals(0, legacy.health);
+        assertEquals(-1, legacy.sleepLock());
+        byte[] platform = identity(30, 0x88);
+        platform[33] = 3;
+        platform[251] += 3;
+        for (int product : new int[]{Prism.PRODUCT_L, Prism.PRODUCT_B}) {
+            Port port = new Port(platform, data);
+            try (TreadSession session = new TreadSession(port, product)) {
+                assertTrue(session.connect().supports(Prism.ADC_CALIBRATION));
+                TreadStatus status = session.poll();
+                assertEquals("513", status.boardHardware());
+                assertEquals(256, status.health);
+                assertEquals(0, status.sleepLock());
+                assertEquals(123, status.adcLow);
+                assertEquals(1789, status.adcHigh);
+                assertTrue(status.adcCalibrated);
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.SPEED, 0));
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.INCLINE, 35));
+                assertEquals(2, port.writes.size());
+            }
+        }
+        TreadStatus noLock = new TreadStatus(data, true, true, false, true);
+        assertEquals(-1, noLock.sleepLock());
+        assertEquals(123 << 8, noLock.adcLow);
+    }
+
+    private static byte[] originalTread() throws IOException {
+        byte[] data = tread();
+        data[110] = 50;
+        Arrays.fill(data, 201, 206, (byte) 0);
+        seal(data);
+        return data;
+    }
+
+    @Test public void rawDualKnobFlagDoesNotBypassTheTabletCheck() {
+        byte[] id = identity(74, 0xff);
+        id[33] = 1;
+        id[251]++;
+        Prism platform = new Prism(id);
+        assertTrue(platform.supports(Prism.DUAL_KNOB));
+        assertFalse(platform.supportsLegacy(Prism.DUAL_KNOB, false, null));
+        assertFalse(platform.supportsLegacy(Prism.DUAL_KNOB, false, "PLTN-OTHER"));
+        assertTrue(platform.supportsLegacy(Prism.DUAL_KNOB, false, "PLTN-RTR01"));
+        assertFalse(new Prism(identity(50, 0xff)).supportsLegacy(Prism.DUAL_KNOB, false, "PLTN-RTR01"));
+    }
+
+    @Test public void faultsAndUnconfirmedLayoutsInhibitMotionButAllowStop() throws Exception {
+        for (int[] c : new int[][]{{50, 50, 0x88, 64}, {74, 74, 0x88, 128}, {74, 74, 0x88, 256},
+                {74, 74, 0x88, 384}, {75, 75, 0x88, 0}, {50, 74, 0x88, 0}, {50, 50, 8, 0},
+                {50, 50, 0x80, 0}, {30, 30, 0x88, 0}}) {
+            byte[] data = originalTread();
+            data[110] = (byte) c[1];
+            ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(201, c[3]);
+            seal(data);
+            Port port = new Port(identity(c[0], c[2]), data, ack(0xf70915f4));
+            try (TreadSession session = new TreadSession(port)) {
+                session.connect();
+                session.poll();
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.SPEED, 50));
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.INCLINE, 35));
+                assertEquals(2, port.writes.size());
+                session.adjust(Prism.Control.SPEED, 0);
+                assertEquals(3, port.writes.size());
+            }
+        }
+    }
+
     @Test public void treadWireVectorsAndSingleMotorWrite() throws Exception {
         String padding = "00".repeat(63);
         String poll = "edfedec0f402f6f7010000000200000000" + padding + "6f060000efbeadde";
         String speed = "edfedec0f41509f7400000000200000041" + padding + "15060000efbeadde";
         String incline = "edfedec0f4160af7400000000200000023" + padding + "f9050000efbeadde";
         assertArrayEquals(hex(poll), Prism.poll());
-        Port port = new Port(identity(30, 0x88), tread(), ack(0xf70915f4), tread(), ack(0xf70a16f4));
+        Port port = new Port(identity(50, 0x88), originalTread(), ack(0xf70915f4), originalTread(), ack(0xf70a16f4));
         try (TreadSession session = new TreadSession(port)) {
             session.connect();
             assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.SPEED, 65));
@@ -210,10 +283,10 @@ public class EquipmentTest {
 
     @Test public void noMotionOnLockedStaleOrInvalidData() throws Exception {
         for (int offset : new int[]{52, 92, 94, 96, 128, 134, 205}) {
-            byte[] data = tread();
+            byte[] data = originalTread();
             data[offset] = (byte) (offset == 205 ? 1 : 0);
             seal(data);
-            Port port = new Port(identity(30, 0x88), data, ack(0xf70915f4));
+            Port port = new Port(identity(50, 0x88), data, ack(0xf70915f4));
             try (TreadSession session = new TreadSession(port)) {
                 session.connect();
                 session.poll();
@@ -224,7 +297,7 @@ public class EquipmentTest {
             }
         }
         AtomicLong time = new AtomicLong();
-        Port port = new Port(identity(30, 0x88), tread());
+        Port port = new Port(identity(50, 0x88), originalTread());
         try (TreadSession session = new TreadSession(port, time::get)) {
             session.connect();
             session.poll();
@@ -237,13 +310,13 @@ public class EquipmentTest {
     }
 
     @Test public void stopRequiresStationaryReportThenLocalRestartBeforeNewSpeed() throws Exception {
-        byte[] slowing = tread(), stopped = tread();
+        byte[] slowing = originalTread(), stopped = originalTread();
         slowing[94] = 0;
         stopped[92] = stopped[94] = 0;
         seal(slowing);
         seal(stopped);
-        Port port = new Port(identity(30, 0x88), tread(), ack(0xf70915f4), tread(), slowing,
-                tread(), stopped, tread(), ack(0xf70915f4));
+        Port port = new Port(identity(50, 0x88), originalTread(), ack(0xf70915f4), originalTread(), slowing,
+                originalTread(), stopped, originalTread(), ack(0xf70915f4));
         try (TreadSession session = new TreadSession(port)) {
             session.connect();
             session.poll();
@@ -259,9 +332,27 @@ public class EquipmentTest {
         }
     }
 
+    @Test public void anUnconfirmedStationaryReportCannotClearTheStopLatch() throws Exception {
+        for (int offset : new int[]{110, 201, 202}) {
+            byte[] stopped = originalTread();
+            stopped[92] = stopped[94] = 0;
+            stopped[offset]++;
+            seal(stopped);
+            Port port = new Port(identity(50, 0x88), ack(0xf70915f4), stopped, originalTread());
+            try (TreadSession session = new TreadSession(port)) {
+                session.connect();
+                session.adjust(Prism.Control.SPEED, 0);
+                session.poll();
+                session.poll();
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.SPEED, 55));
+                assertEquals(4, port.writes.size());
+            }
+        }
+    }
+
     @Test public void aCorruptReplyNeverRetriesOrReplaysAMotorRequest() throws Exception {
         for (byte[] response : List.of(ack(0xf70a16f4), new byte[0], new byte[84])) {
-            Port port = new Port(identity(30, 0x88), tread(), response, identity(30, 0x88), tread());
+            Port port = new Port(identity(50, 0x88), originalTread(), response, identity(50, 0x88), originalTread());
             try (TreadSession session = new TreadSession(port)) {
                 session.connect();
                 session.poll();

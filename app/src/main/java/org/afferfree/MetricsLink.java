@@ -30,7 +30,7 @@ import java.util.concurrent.TimeoutException;
 
 /** A read-only subscription to the original Bike readings already published by Workout Services. */
 final class MetricsLink implements ServiceConnection, AutoCloseable {
-    private static final String PACKAGE = "com.onepeloton.workoutservices.app";
+    static final String PACKAGE = "com.onepeloton.workoutservices.app";
     private static final String SERVICE = "com.onepeloton.workoutservices.metrics.IMetricsServiceInterface";
     private static final String CALLBACK = "com.onepeloton.workoutservices.metrics.IMetricsServiceCallback";
     private static final int REGISTER = 3, UNREGISTER = 4;

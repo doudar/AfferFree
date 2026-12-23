@@ -64,6 +64,27 @@ public class BikeBinderTest {
         assertEquals(44, reply.readInt());
         assertEquals("0.0", reply.readString());
         assertArrayEquals(status.bytes(), reply.createByteArray());
+        readBikeTail(reply, 0, 0);
+    }
+
+    /** Independent reader from field 9 through 65, including both fixed-size error maps. */
+    static void readBikeTail(Parcel p, int expectedAdc, int brake) {
+        for (int i = 9; i <= 65; i++) {
+            assertTrue("Missing field " + i, p.dataAvail() >= 4);
+            switch (i) {
+                case 9, 17, 19, 21, 23, 25, 27, 29, 30, 31, 32, 35, 36, 44, 47 -> p.readString();
+                case 26 -> p.readIntArray(new int[15]);
+                case 33, 40, 43, 51 -> p.readFloat();
+                case 41 -> assertEquals(brake, p.readInt());
+                case 48 -> assertEquals(expectedAdc, p.readInt());
+                case 57 -> assertNull(p.readString()); // null Parcelable
+                case 62 -> p.readIntArray(new int[5]);
+                case 63, 64 -> assertEquals("", p.readString());
+                case 65 -> assertEquals(0, p.readInt());
+                default -> p.readInt();
+            }
+        }
+        assertEquals(0, p.dataAvail());
     }
 
     @Test public void snapshotAndDisconnect() throws Exception {
@@ -80,6 +101,9 @@ public class BikeBinderTest {
         call(52, p -> {}, p -> {});
         assertArrayEquals(new byte[]{-11, 0x77, 0x72, -10}, write);
         write = null;
+        assertThrows(IllegalStateException.class, () -> call(19, p -> p.writeInt(1200), p -> {}));
+        call(54, p -> p.writeInt(11), p -> assertEquals(0, p.readInt()));
+        assertNull(write);
         call(53, p -> p.writeInt(4), p -> assertEquals(0, p.readInt()));
         assertNull(write);
         call(53, p -> p.writeInt(5), p -> assertEquals(1, p.readInt()));

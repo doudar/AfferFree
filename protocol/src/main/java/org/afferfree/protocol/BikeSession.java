@@ -37,8 +37,7 @@ public final class BikeSession implements AutoCloseable {
         current = null;
         byte[] frame = exchange(Titan.poll(), Titan.SIZE, Titan.TIMEOUT_MS);
         try {
-            current = new BikeStatus(frame, platform.supports(Titan.FORMAT_V2),
-                    platform.supports(Titan.HOMING_V2));
+            current = new BikeStatus(frame, platform);
             received = now.getAsLong();
             return current;
         } catch (IllegalArgumentException e) {
@@ -48,7 +47,8 @@ public final class BikeSession implements AutoCloseable {
     }
 
     public synchronized BikeStatus snapshot() {
-        if (now.getAsLong() - received > TimeUnit.MILLISECONDS.toNanos(500)) current = null;
+        long age = now.getAsLong() - received;
+        if (age < 0 || age > TimeUnit.MILLISECONDS.toNanos(500)) current = null;
         return current;
     }
 
@@ -62,7 +62,36 @@ public final class BikeSession implements AutoCloseable {
                 && !platform.supports(Titan.IMMERSIVE)) {
             throw new IllegalArgumentException("Firmware does not advertise immersive resistance");
         }
+        if (command.powerControl()) {
+            if (!platform.supports(Titan.POWER_FOLLOW) || (!platform.is511() && command != Control.POWER_OFF)) {
+                throw new IllegalArgumentException("Power control requires verified Titan 5.11 power follow");
+            }
+        }
+        if (platform.is511() && (command == Control.RESISTANCE
+                || command.powerControl() && command != Control.POWER_OFF)) {
+            // A CLI client may have only identified the bike. Reuse the service's fresh poll.
+            BikeStatus before = snapshot();
+            if (before == null) before = poll();
+            if (command == Control.RESISTANCE && before.powerMode != 0) {
+                throw new IllegalStateException("Stop power mode before setting resistance");
+            }
+            if (before.powerMode > 1) throw new IllegalStateException("Unknown power mode");
+        }
         exchange(packet, 0, Titan.TIMEOUT_MS);
+        if (command.powerControl()) {
+            // Verify with a new, serialized status read. Never resend an unconfirmed command.
+            BikeStatus after = poll();
+            boolean confirmed = switch (command) {
+                case POWER -> value.equals(after.targetWatts);
+                case POWER_OFF -> after.powerMode == 0;
+                case RAMP_UP -> after.rampUp == value;
+                case RAMP_DOWN -> after.rampDown == value;
+                case MAX_RESISTANCE -> after.maxResistance == value;
+                case MIN_RPM -> after.minRpm == value;
+                default -> false;
+            };
+            if (!confirmed) throw new IllegalStateException(command + " was not confirmed by the controller");
+        }
     }
 
     public synchronized byte[] query(Diagnostics.Query query) throws IOException {

@@ -10,13 +10,36 @@ public final class TreadStatus {
     private final ByteBuffer data;
     public final int speed, incline, targetSpeed, targetIncline, maxSpeed, maxIncline;
     public final int state, scState, key, person, rpm, controls, health;
+    /** Original Prism diagnostics. A negative counter indicates an unconfirmed layout. */
+    public final int eventCount, logFlags, watchdogMaxIdle, watchdogResets;
+    public final int adcLow, adcHigh;
+    public final boolean adcCalibrated;
+    private final boolean modern;
+    public final boolean hasHealth;
+    private final int lock;
     public final String firmware, scFirmware;
 
     public TreadStatus(byte[] frame, boolean requireFooter) {
+        this(frame, requireFooter, false, false, false);
+    }
+
+    public TreadStatus(byte[] frame, Prism platform, boolean variant) {
+        this(frame, platform.supports(Prism.VALID_FOOTERS), variant,
+                platform.supports(Prism.SLEEP_LOCK), variant && platform.supports(Prism.ADC_CALIBRATION), platform);
+    }
+
+    /** The controller family selects the layout. Feature bit 7 alone cannot distinguish them. */
+    public TreadStatus(byte[] frame, boolean requireFooter, boolean modern, boolean lockPresent, boolean adcPresent) {
+        this(frame, requireFooter, modern, lockPresent, adcPresent, null);
+    }
+
+    private TreadStatus(byte[] frame, boolean requireFooter, boolean modern, boolean lockPresent,
+                        boolean adcPresent, Prism platform) {
         if (frame.length != Prism.SIZE && frame.length != Prism.LEGACY_SIZE) {
             throw new IllegalArgumentException("Unexpected Prism packet length");
         }
         packet = frame.clone();
+        this.modern = modern;
         data = ByteBuffer.wrap(packet);
         if (data.getInt(0) != HEADER) throw new IllegalArgumentException("Invalid Prism header");
         if (requireFooter && !validFooter(packet)) {
@@ -53,7 +76,21 @@ public final class TreadStatus {
         key = u8(134);
         rpm = u8(153);
         controls = u8(195) & 15;
-        health = u8(201) & 127;
+        boolean original = !modern && platform != null && platform.checkedOriginalStatus(data);
+        hasHealth = modern || original;
+        health = hasHealth ? Integer.reverseBytes(data.getInt(201)) : packet[201] & 127;
+        lock = hasHealth && lockPresent ? packet[205] & 255 : -1;
+        eventCount = original ? packet[196] & 255 : -1;
+        logFlags = original ? packet[197] & 255 : -1;
+        watchdogMaxIdle = original ? Short.reverseBytes(data.getShort(198)) & 0xffff : -1;
+        watchdogResets = original ? packet[200] & 255 : -1;
+        int adc = lockPresent ? 206 : 205;
+        if (adcPresent && (!modern || packet.length < adc + 5)) {
+            throw new IllegalArgumentException("Invalid Prism calibration layout");
+        }
+        adcLow = adcPresent ? littleShort(adc) : 0;
+        adcHigh = adcPresent ? littleShort(adc + 2) : 0;
+        adcCalibrated = adcPresent && u8(adc + 4) == 1;
     }
 
     static boolean validFooter(byte[] packet) {
@@ -69,7 +106,10 @@ public final class TreadStatus {
         return new String(packet, offset, 16, StandardCharsets.ISO_8859_1).trim();
     }
 
-    public String boardHardware() { return Integer.toString(data.getInt(12)); }
+    public String boardHardware() {
+        int word = data.getInt(12);
+        return Integer.toString(modern ? Integer.reverseBytes(word) : word);
+    }
     public String boardSerial() { return serial(20); }
     public String chassisSerial() { return serial(36); }
     public int[] motorErrors() {
@@ -133,5 +173,7 @@ public final class TreadStatus {
     public int keyDebounce() { return u8(187); }
     public int motorType() { return u8(188); }
     public int processorId() { return littleShort(189); }
-    public int sleepLock() { return data.getInt(202); }
+    public int sleepLock() { return lock; }
+    public boolean logAvailable() { return logFlags >= 0 && (logFlags & 1) != 0; }
+    public boolean stopEvent() { return logFlags >= 0 && (logFlags & 2) != 0; }
 }

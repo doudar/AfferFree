@@ -29,6 +29,14 @@ public class MainTest {
     }
 
     @Test public void rejectBadInputBeforeOpeningPort() {
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"send", "auto", "position", "100"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"encode", "position", "0"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"send", "auto", "power", "0"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.run(new String[]{"send", "auto", "ramp-down", "11"}));
         assertThrows(IOException.class, () -> Main.replay(new ByteArrayInputStream(new byte[255]), false));
         assertThrows(IllegalArgumentException.class,
                 () -> Main.run(new String[]{"send", "auto", "resistance", "101"}));
@@ -62,7 +70,12 @@ public class MainTest {
         assertEquals(SerialPortTransport.Family.BIKE, SerialPortTransport.model(0x0403, 0x6015));
         assertEquals(SerialPortTransport.Family.TREAD, SerialPortTransport.model(0x317e, 0xa004));
         assertEquals(SerialPortTransport.Family.PLUS, SerialPortTransport.model(0x317e, 0xa005));
-        assertNull(SerialPortTransport.model(0x317e, 0xa008));
+        assertEquals(SerialPortTransport.Family.TREAD, SerialPortTransport.model(0x317e, 0xa00e));
+        assertEquals(SerialPortTransport.Family.TREAD, SerialPortTransport.model(0x317e, 0xa00f));
+        assertEquals(SerialPortTransport.Family.FLATIRON, SerialPortTransport.model(0x317e, 0xa00b));
+        for (int id : new int[]{0xa006, 0xa007, 0xa008, 0xa00c, 0xa00d}) {
+            assertNull(SerialPortTransport.model(0x317e, id));
+        }
         assertThrows(IOException.class, () -> Main.run(new String[]{"replay", "../examples/bike.bin", "tread"}));
         assertThrows(IllegalArgumentException.class, () -> Main.run(new String[]{"send", "auto", "incline", "0.6"}));
         assertThrows(IllegalArgumentException.class, () -> Main.run(new String[]{"send", "auto", "speed", "2.91"}));

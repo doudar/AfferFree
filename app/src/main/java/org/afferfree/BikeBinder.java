@@ -8,6 +8,7 @@ import android.os.SystemClock;
 
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Titan;
 
 /** Wire-compatible IBikeInterface operations for Titan. Unknown transactions return false. */
@@ -17,6 +18,7 @@ final class BikeBinder extends Binder {
 
     interface Controller {
         BikeStatus snapshot();
+        default FlatironSession.Status flatiron() { return null; }
         Titan platform();
         void send(Control command, Integer value);
         void request(int transaction);
@@ -39,7 +41,7 @@ final class BikeBinder extends Binder {
     private static Control control(int code) {
         return switch (code) {
             case 7 -> Control.RESISTANCE;
-            case 19 -> Control.POSITION;
+            case 19 -> throw new IllegalStateException(Control.POSITION_UNSUPPORTED);
             case 21 -> Control.CALIBRATE;
             case 41 -> Control.HOME;
             case 50 -> Control.STALL;
@@ -90,7 +92,7 @@ final class BikeBinder extends Binder {
 
         if (code == 15 || code == 16) {
             IBinder client = in.readStrongBinder();
-            in.readString(); // client name
+            if (in.dataAvail() > 0) in.readString(); // client name since 2.4.490
             listeners.update(client, code == 15);
             out.writeNoException();
             return true;
@@ -117,7 +119,9 @@ final class BikeBinder extends Binder {
         BikeStatus s = bike.snapshot();
         if (code == 14) {
             out.writeNoException();
-            BikeParcel.write(out, s);
+            FlatironSession.Status flat = s == null ? bike.flatiron() : null;
+            if (flat == null) BikeParcel.write(out, s);
+            else V1Parcel.writeFlatiron(out, flat);
             return true;
         }
         if (!(code >= 1 && code <= 13 || code == 23 || code == 24 || code == 26
@@ -162,6 +166,14 @@ final class BikeBinder extends Binder {
         previousError = -1;
         calibrationStart = 0;
         listeners.broadcast(2, p -> p.writeLong(15));
+    }
+
+    void publish(FlatironSession.Status s) {
+        long now = SystemClock.elapsedRealtime();
+        if (lastReport == 0 || now - lastReport >= reportMs) {
+            lastReport = now;
+            listeners.broadcast(1, p -> V1Parcel.writeFlatiron(p, s));
+        }
     }
 
     void publish(BikeStatus s) {

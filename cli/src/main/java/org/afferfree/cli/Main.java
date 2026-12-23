@@ -4,6 +4,7 @@ import org.afferfree.protocol.BikeSession;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Diagnostics;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.StatusStream;
 import org.afferfree.protocol.Titan;
@@ -31,7 +32,7 @@ public final class Main {
     public static void main(String[] args) {
         try {
             run(args);
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             System.err.println(e.getMessage());
             System.exit(1);
         } catch (InterruptedException e) {
@@ -43,15 +44,16 @@ public final class Main {
         if (args.length == 0 || args[0].equals("help")) {
             System.out.println("""
                     afferfree list
-                    afferfree monitor [bike|plus|tread] PORT [NEW_CAPTURE.bin]
+                    afferfree monitor [bike|plus|flatiron|tread] PORT [NEW_CAPTURE.bin]
                     afferfree send PORT COMMAND [VALUE]
                     afferfree encode COMMAND [VALUE]
                     afferfree inspect PORT board|diagnostics|log|head
-                    afferfree replay CAPTURE.bin [v2|bike|tread|tread206|tread256]
-                    Use auto for a single Bike+ or Tread. Specify bike for an original Bike adapter.
+                    afferfree replay CAPTURE.bin [v2|bike|flatiron|tread|tread206|tread256]
+                    Use auto for a single Bike+, FlatIron or Tread. Specify bike for an original Bike adapter.
                     Tread commands: speed MPH, incline PERCENT, stop-belt
                     Bike+ commands:""");
             for (Control c : Control.values()) {
+                if (c == Control.POSITION) continue;
                 System.out.println("  " + c.name().toLowerCase(Locale.ROOT).replace('_', '-')
                         + (c.takesValue() ? " " + c.min + ".." + c.max : ""));
             }
@@ -71,6 +73,12 @@ public final class Main {
                     switch (format) {
                         case "v2", "plus" -> replay(in, format.equals("v2"));
                         case "bike" -> replayBike(in);
+                        case "flatiron" -> {
+                            byte[] frame;
+                            while ((frame = in.readNBytes(FlatironSession.RESPONSE)).length > 0) {
+                                print(FlatironSession.replay(frame));
+                            }
+                        }
                         case "tread", "tread206", "tread256" -> replayTread(in, format);
                         default -> check(false);
                     }
@@ -80,6 +88,7 @@ public final class Main {
                 check(args.length >= 2);
                 Family family = switch (args[1]) {
                     case "bike" -> Family.BIKE;
+                    case "flatiron" -> Family.FLATIRON;
                     case "plus" -> Family.PLUS;
                     case "tread" -> Family.TREAD;
                     default -> null;
@@ -108,6 +117,12 @@ public final class Main {
                 }
                 try (BikeSession session = open(args[1])) {
                     session.send(c, value);
+                    if (c.powerControl()) {
+                        System.err.println("Controller confirmed " + c);
+                        BikeStatus verified = session.snapshot();
+                        if (verified != null) print(verified);
+                        return;
+                    }
                     System.err.println("Wrote " + c + " once. No acknowledgement expected.");
                     if (c != Control.SLEEP) {
                         Thread.sleep(Titan.INTERVAL_MS);
@@ -167,7 +182,8 @@ public final class Main {
             System.out.println(HEX.formatHex(encoded));
             return;
         }
-        try (TreadSession session = new TreadSession(new SerialPortTransport(args[1], Family.TREAD))) {
+        SerialPortTransport port = new SerialPortTransport(args[1], Family.TREAD);
+        try (TreadSession session = new TreadSession(port, port.prismProduct())) {
             session.connect();
             if (!command.isStop(tenths)) session.poll();
             session.adjust(command, tenths);
@@ -191,8 +207,16 @@ public final class Main {
                     return s.bytes();
                 };
             }
+            case FLATIRON -> {
+                FlatironSession session = new FlatironSession(port);
+                yield () -> {
+                    FlatironSession.Status s = session.poll();
+                    print(s);
+                    return s.bytes();
+                };
+            }
             case TREAD -> {
-                TreadSession session = new TreadSession(port);
+                TreadSession session = new TreadSession(port, port.prismProduct());
                 Prism p = session.connect();
                 String format = p.statusSize == 206 ? "tread206" : p.supports(Prism.VALID_FOOTERS)
                         ? "tread" : "tread256";
@@ -242,6 +266,7 @@ public final class Main {
                     out.write(sample);
                     Thread.sleep(switch (port.family) {
                         case PLUS -> Titan.INTERVAL_MS;
+                        case FLATIRON -> FlatironSession.INTERVAL_MS;
                         case BIKE -> V1.INTERVAL_MS;
                         case TREAD -> Prism.INTERVAL_MS;
                     });
@@ -282,6 +307,11 @@ public final class Main {
         System.err.printf("%d samples, %d bytes skipped%n", frames[0], stream.skippedBytes());
     }
 
+    private static void print(FlatironSession.Status s) {
+        System.out.printf(Locale.ROOT, "FlatIron  %3d rpm  %4d W  resistance %d  brake %d  state %d%n",
+                s.rpm, s.watts, s.resistance, s.brakePosition, s.systemState);
+    }
+
     private static void print(V1Status s) {
         System.out.printf(Locale.ROOT, "Bike  %3d rpm  %7.2f W  resistance %d  ADC %s%n",
                 s.rpm, s.watts(), s.resistance, s.adc == -1 ? "-" : Integer.toString(s.adc));
@@ -310,8 +340,9 @@ public final class Main {
 
     private static void print(BikeStatus s) {
         System.out.printf(Locale.ROOT, "%s  %3d rpm  %7.2f W  resistance %d -> %d  step %d  "
-                        + "power mode %d / %d  state %d  errors %08x%n",
+                        + "power mode %d / %s W  follow resistance %s  state %d  errors %08x%n",
                 s.packetTime(), s.rpm, s.watts(), s.resistance, s.target, s.position,
-                s.powerMode, s.setPoint, s.system, s.errors);
+                s.powerMode, s.targetWatts == null ? "-" : s.targetWatts,
+                s.targetWatts == null ? "-" : s.powerTargetResistance, s.system, s.errors);
     }
 }

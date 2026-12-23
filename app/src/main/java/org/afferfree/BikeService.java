@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
@@ -25,7 +26,9 @@ import org.afferfree.protocol.BikeSession;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Diagnostics;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
+import org.afferfree.protocol.TreadStatus;
 import org.afferfree.protocol.Titan;
 import org.afferfree.protocol.TreadSession;
 import org.afferfree.protocol.V1;
@@ -41,6 +44,19 @@ import java.util.concurrent.TimeUnit;
 public final class BikeService extends Service implements BikeBinder.Controller, TreadBinder.Controller {
     private static final String CHANNEL = "bike";
     private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile boolean platformChanged;
+    private int platformObservers;
+    private boolean platformDiagnostics;
+    private volatile boolean readOnlyTread;
+    private volatile FlatironSession flatiron;
+    private volatile FlatironSession.Status flatData;
+    private final ContentObserver platformObserver = new ContentObserver(main) {
+        @Override public void onChange(boolean selfChange) {
+            platformChanged = true;
+            AuroraReader active = aurora;
+            if (active != null) active.cancel();
+        }
+    };
     private final UsbTrace trace = new UsbTrace();
     private final Runnable reportUsb = new Runnable() {
         @Override public void run() {
@@ -67,6 +83,8 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     private volatile BikeSession session;
     private volatile V1Session serialBike;
     private volatile TreadSession serialTread;
+    private volatile AuroraReader aurora;
+    private volatile AuroraReader.Sample auroraData;
     private volatile Titan platform;
     private volatile Prism prism;
     private volatile Machine machine = Machine.NONE;
@@ -86,6 +104,14 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     @Override public void onCreate() {
         super.onCreate();
         manager = getSystemService(UsbManager.class);
+        for (String key : new String[]{Machine.PLATFORM, Machine.VARIANT}) {
+            try {
+                getContentResolver().registerContentObserver(Settings.Global.getUriFor(key), false, platformObserver);
+                platformObservers++;
+            } catch (SecurityException ignored) {
+                // Keep observing any readable key and recheck during discovery and reconnect.
+            }
+        }
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Equipment connection", NotificationManager.IMPORTANCE_LOW));
         if (BuildConfig.DEBUG) {
@@ -105,7 +131,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     private void foreground(boolean connected) {
         if (stopped || !started) return;
-        String text = connected || internalBike() ? message : getString(R.string.waiting);
+        String text = connected || internalBike() || machine.diagnosticsOnly() ? message : getString(R.string.waiting);
         if (online == connected && text.equals(notificationText)) return;
         notificationText = text;
         online = connected;
@@ -117,13 +143,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 .setContentText(text)
                 .setContentIntent(dashboard).setOnlyAlertOnce(true).setOngoing(true).build();
         if (Build.VERSION.SDK_INT >= 29) {
-            int type = Build.VERSION.SDK_INT >= 34 && (!connected || internalBike())
+            int type = Build.VERSION.SDK_INT >= 34 && (!connected || internalBike() || machine == Machine.AURORA)
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                     : ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
             try {
                 startForeground(1, status, type);
             } catch (SecurityException e) {
-                if (Build.VERSION.SDK_INT < 34 || !connected || internalBike()) throw e;
+                if (Build.VERSION.SDK_INT < 34 || !connected || internalBike() || machine == Machine.AURORA) throw e;
                 foreground(false);
             }
         } else {
@@ -141,22 +167,82 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         return null;
     }
 
+    /** Runs on the serial owner before USB selection, including after a grant or a platform change. */
+    boolean selectDiagnostics(Machine selected) {
+        if (!selected.diagnosticsOnly()) return false;
+        if (machine != selected) {
+            releaseStock();
+            disconnect();
+            sensorMode = Support.NONE;
+            tryMetrics = false;
+            requestedId = -1;
+            retryMs = 1000;
+            message = selected.label + " detected · Waiting for verified readings";
+            machine = selected;
+            main.post(() -> foreground(false));
+        }
+        return true;
+    }
+
     private void tick() {
         if (stopped) return;
         int delay = 1000;
         boolean awaitingSensor = false;
         try {
-            if (session == null && serialBike == null && serialTread == null) {
+            if (platformChanged) {
+                platformChanged = false;
+                platformDiagnostics = false;
+                releaseStock();
+                disconnect();
+                sensorMode = Support.NONE;
+                tryMetrics = false;
+            }
+            if (aurora != null) {
+                AuroraReader.Sample reading;
+                try {
+                    reading = aurora.next();
+                } catch (InterruptedException cancelled) {
+                    throw new IOException("Tread+ reader interrupted", cancelled);
+                }
+                if (platformObservers < 2 && !AuroraReader.identified(this)) {
+                    platformChanged = true;
+                    disconnect();
+                } else if (!stopped && !platformChanged) {
+                    publishAurora(reading);
+                }
+                delay = 0;
+                return;
+            }
+            if (platformDiagnostics && platformObservers == 2) return;
+            if (session == null && serialBike == null && serialTread == null && flatiron == null) {
+                boolean discovering = sensorData == null && metrics == null;
+                String name = null;
+                if (discovering) {
+                    name = Machine.readPlatform(key -> Settings.Global.getString(getContentResolver(), key));
+                    platformDiagnostics = selectDiagnostics(Machine.platform(name));
+                    if (Machine.confirmedAurora(name)) {
+                        platformDiagnostics = false;
+                        if (getSystemService(UserManager.class).isUserUnlocked()) {
+                            aurora = AuroraReader.open(this);
+                            delay = 0;
+                        }
+                        return;
+                    }
+                    if (platformDiagnostics) return;
+                }
                 UsbDevice device = manager == null ? null : UsbPort.find(manager);
                 if (device != null) {
                     // A newly selected adapter takes priority over all tablet readers.
                     releaseStock();
-                    if (sensorData != null || metrics != null) disconnect();
+                    if (!discovering) {
+                        disconnect();
+                        return; // Read the platform again before a newly granted adapter can open.
+                    }
                 }
                 if (sensorData == null && metrics == null) {
                     // A failed reconnect after a missed round also leaves us without readings.
                     awaitingSensor = stock != null;
-                    if (!open(device)) return;
+                    if (!open(device, name)) return;
                 }
             }
             if (stopped) return;
@@ -180,6 +266,15 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 usbApi.plus(status, received);
                 binder.publish(status);
                 delay = Titan.INTERVAL_MS;
+            } else if (flatiron != null) {
+                FlatironSession.Status status = flatiron.poll();
+                if (stopped) return;
+                flatData = status;
+                connected();
+                api.flatiron(status, received);
+                usbApi.flatiron(status, received);
+                binder.publish(status);
+                delay = FlatironSession.INTERVAL_MS;
             } else if (metrics != null) {
                 // Wait for an actual callback, waking at least once a second to check USB.
                 MetricsLink.Sample sample = metrics.next();
@@ -194,13 +289,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 publishBike(status, SystemClock.elapsedRealtime());
                 delay = V1.INTERVAL_MS;
             } else if (serialTread != null) {
-                boolean lockKnown = prism.supports(Prism.SLEEP_LOCK);
-                TreadParcel status = TreadParcel.direct(serialTread.poll(), System.currentTimeMillis(), lockKnown);
+                TreadStatus sample = serialTread.poll();
+                TreadParcel status = TreadParcel.direct(sample, System.currentTimeMillis());
                 if (stopped) return;
                 treadData = status;
                 connected();
-                api.treadmill(status, lockKnown, received);
-                usbApi.treadmill(status, lockKnown, received);
+                api.treadmill(sample, received);
+                usbApi.treadmill(sample, received);
                 treadmill.publish(status::write);
                 delay = Prism.INTERVAL_MS;
             }
@@ -221,9 +316,9 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             // Space out attempts to claim a busy USB interface or serial service.
             tryMetrics = internalBike() && metrics == null && !retryWithoutStock
                     && (stock == null || !stock.awaitingRetry());
-            if (machine == Machine.PLUS || internalBike()) {
+            if (machine == Machine.PLUS || machine == Machine.FLATIRON || machine == Machine.AURORA || internalBike()) {
                 delay = retryMs;
-                retryMs = Math.min(8000, retryMs * 2);
+                retryMs = Math.min(machine == Machine.AURORA ? 30000 : 8000, retryMs * 2);
             }
             trace.failure(e, delay);
             message = e.getMessage() == null ? "Equipment connection lost" : e.getMessage();
@@ -233,14 +328,26 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         }
     }
 
-    private boolean open(UsbDevice device) throws IOException {
+    private boolean open(UsbDevice device, String name) throws IOException {
         trace.stage("discovery");
         boolean fallback = tryMetrics;
         tryMetrics = false;
         Machine usb = device != null ? Machine.usb(device.getVendorId(), device.getProductId())
                 : manager != null ? Machine.NONE : null;
-        sensorMode = SensorDataLink.select(Build.MODEL, usb,
-                () -> Settings.Global.getString(getContentResolver(), "peloton_platform"));
+        Machine expected = Machine.controller(name, usb);
+        if (selectDiagnostics(expected)) return false;
+        // A generic FTDI grant is not proof of the V1 protocol. Require the matching product.
+        if (device != null && expected != usb) {
+            selectDiagnostics(Machine.UNSUPPORTED);
+            return false;
+        }
+        if (machine.diagnosticsOnly()) {
+            machine = Machine.NONE;
+            message = getString(R.string.waiting);
+            main.post(() -> foreground(false));
+        }
+        sensorMode = expected == Machine.NONE || expected == Machine.BIKE
+                ? SensorDataLink.select(Build.MODEL, usb, () -> name) : Support.NONE;
         if (sensorMode != Support.ORIGINAL) releaseStock();
         if (internalBike()) {
             machine = sensorMode == Support.ORIGINAL ? Machine.BIKE : Machine.NONE;
@@ -276,11 +383,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         if (device == null) {
             trace.stage("no-device");
             retryMs = 1000;
-            machine = Machine.NONE;
+            machine = expected == Machine.FLATIRON ? Machine.FLATIRON : Machine.NONE;
             requestedId = -1;
-            message = getString(R.string.waiting);
+            message = machine == Machine.FLATIRON ? "Waiting for FlatIron USB" : getString(R.string.waiting);
             return false;
         }
+        readOnlyTread = usb == Machine.TREAD && readOnlyPrism(device.getProductId(), name);
         machine = usb;
         if (!manager.hasPermission(device)) {
             trace.stage("permission-required");
@@ -298,9 +406,10 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         message = "Connecting to " + machine.label + " over USB";
         UsbPort port = UsbPort.open(manager, device, trace);
         switch (machine) {
+            case FLATIRON -> flatiron = new FlatironSession(port);
             case BIKE -> serialBike = new V1Session(port);
             case TREAD -> {
-                serialTread = new TreadSession(port);
+                serialTread = new TreadSession(port, device.getProductId());
                 trace.stage("identify");
                 prism = serialTread.connect();
                 trace.event("platform accepted");
@@ -327,6 +436,17 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         original.publish(new V1Parcel(status)::write);
     }
 
+    // Only the general equipment API carries stock Tread+ readings. Never populate the
+    // direct USB or legacy Prism interfaces with them.
+    void publishAurora(AuroraReader.Sample sample) {
+        if (machine != Machine.AURORA || stopped || platformChanged) return;
+        auroraData = sample;
+        connected(sample.receivedMs());
+        api.aurora(sample);
+    }
+
+    AuroraReader.Sample aurora() { return fresh() && !platformChanged ? auroraData : null; }
+
     private void connected() { connected(SystemClock.elapsedRealtime()); }
 
     private void connected(long timestamp) {
@@ -335,7 +455,8 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         boolean first = received < 0;
         received = timestamp;
         if (first) {
-            message = metrics != null ? "Bike connected via MetricsService"
+            message = machine == Machine.AURORA ? "Tread+ via stock service · read only"
+                    : metrics != null ? "Bike connected via MetricsService"
                     : internalBike() ? "Bike connected via SensorData" : machine.label + " connected";
             main.post(() -> foreground(fresh()));
         }
@@ -349,11 +470,22 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     Machine machine() { return machine; }
     private boolean internalBike() { return sensorMode != Support.NONE; }
     String bikeSource() {
+        if (machine == Machine.AURORA) return AfferFree.AURORA_STOCK;
         if (metrics != null) return AfferFree.METRICS_SERVICE;
         return internalBike() ? AfferFree.SENSOR_DATA : AfferFree.USB;
     }
-    private String usbMessage() { return internalBike() ? getString(R.string.waiting) : message; }
+    private String usbMessage() {
+        if (auroraData != null) return "Tread+ is available through the equipment service only";
+        return internalBike() ? getString(R.string.waiting) : message;
+    }
     V1Status bike() { return fresh() ? bikeData : null; }
+    @Override public FlatironSession.Status flatiron() { return fresh() ? flatData : null; }
+    // A dedicated USB ID permits telemetry even when Android withholds the platform.
+    static boolean readOnlyPrism(int product, String platform) {
+        return product != Prism.PRODUCT || platform == null || !"prism".equalsIgnoreCase(platform.trim());
+    }
+
+    boolean readOnlyTread() { return readOnlyTread; }
     @Override public TreadParcel tread() { return fresh() ? treadData : null; }
     @Override public BikeStatus snapshot() { return fresh() ? last : null; }
     @Override public Titan platform() { return platform; }
@@ -371,11 +503,17 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public boolean supports(int feature) {
         Prism active = prism;
-        return active != null && active.supports(feature);
+        if (active == null) return false;
+        TreadSession direct = serialTread;
+        TreadParcel latest = treadData;
+        if (feature == Prism.SLEEP_LOCK && (latest == null || latest.value(TreadParcel.STATUS) < 0)) return false;
+        return active.supportsLegacy(feature, direct != null && direct.isVariant(),
+                Build.VERSION.SDK_INT >= 31 ? Build.ODM_SKU : null);
     }
 
     @Override public void adjust(Prism.Control command, int tenths) {
         TreadSession direct = serialTread;
+        if (readOnlyTread) throw new IllegalStateException("Prism variant is read-only");
         if (stopped || machine != Machine.TREAD || direct == null) {
             throw new IllegalStateException("Tread offline");
         }
@@ -423,14 +561,16 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         api.offline();
         usbApi.offline();
         if (!stopped) {
-            if (last != null) binder.offline();
+            if (last != null || flatData != null) binder.offline();
             if (bikeData != null) original.error(100);
             if (treadData != null) treadmill.error(22);
             main.post(() -> foreground(false));
         }
         last = null;
+        flatData = null;
         bikeData = null;
         treadData = null;
+        auroraData = null;
     }
 
     private void releaseStock() {
@@ -442,23 +582,29 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         BikeSession titan = session;
         V1Session bike = serialBike;
         TreadSession tread = serialTread;
+        AuroraReader live = aurora;
+        aurora = null;
+        FlatironSession flat = flatiron;
         SensorDataLink sensor = sensorData;
         MetricsLink workout = metrics;
         session = null;
         serialBike = null;
         serialTread = null;
+        flatiron = null;
         sensorData = null;
         metrics = null;
         if (sensorMode == Support.PROBE) machine = Machine.NONE;
         platform = null;
         prism = null;
         clearReadings();
+        if (live != null) live.close();
         if (sensor != null) sensor.close();
         if (workout != null) workout.close();
         try {
             if (titan != null) titan.close();
             if (bike != null) bike.close();
             if (tread != null) tread.close();
+            if (flat != null) flat.close();
         } catch (IOException ignored) {
             // The single active transport may already be detached.
         }
@@ -466,6 +612,9 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public void onDestroy() {
         stopped = true;
+        AuroraReader live = aurora;
+        if (live != null) live.cancel();
+        if (platformObservers > 0) getContentResolver().unregisterContentObserver(platformObserver);
         PassiveBikeBinding passive = stock;
         if (passive != null) passive.cancel();
         SensorDataLink sensor = sensorData;

@@ -137,6 +137,17 @@ public class SensorDataTest {
         }
     }
 
+    @Test public void restrictedSettingsKeepOriginalBikeAndDedicatedUsbDiscoveryAvailable() {
+        String platform = Machine.readPlatform(key -> { throw new SecurityException(key); });
+        assertEquals(Support.ORIGINAL, SensorDataLink.select("PLTN-RB1VO-2", Machine.NONE, () -> platform));
+        assertEquals(Support.ORIGINAL, SensorDataLink.select("PLTN-RB1VQ", Machine.NONE, () -> platform));
+        for (int pid : new int[]{0xa004, 0xa005, 0xa00b}) {
+            Machine usb = Machine.usb(0x317e, pid);
+            assertEquals(usb, Machine.controller(platform, usb));
+            assertEquals(Support.NONE, SensorDataLink.select("G700", usb, () -> platform));
+        }
+    }
+
     @Test public void onlySharedTabletsNeedThePlatformSetting() {
         for (String model : new String[]{"PLTN-RB1VO-2", "PLTN-RB1VO", "PLTN-RB1VQ", "RB1VQ"}) {
             assertEquals(model, Support.ORIGINAL, SensorDataLink.select(model, null, () -> {
