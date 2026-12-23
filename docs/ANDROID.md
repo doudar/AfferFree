@@ -76,7 +76,7 @@ fun setResistance(remote: IBinder, value: Int) {
 
 ## Original Bike
 
-The original Bike publishes `BikeData` from SensorData, MetricsService or FTDI on a callback. Subscribe using transaction 1 and unsubscribe using 2. Both take a strong callback binder followed by the client name string. Transaction 4 takes an interval in milliseconds and returns 0 on success. Transaction 11 takes the out-array length 31 and returns an int array of sensor calibration points over FTDI only. It reports the table as unavailable on SensorData and MetricsService.
+The original Bike publishes `BikeData` from SensorData, MetricsService or FTDI on a callback. Subscribe using transaction 1 and unsubscribe using 2. Both accept a strong callback binder alone (2.4.444) or with the client name string (2.4.490 onward). Transaction 4 takes an interval in milliseconds and returns 0 on success. Transaction 11 takes the out-array length 31 and returns an int array of sensor calibration points over FTDI only. It reports the table as unavailable on SensorData and MetricsService.
 
 One-way callback 1 starts with the interface token and an int presence flag. The next four longs and two ints follow the same order as the Bike+ snapshot above. The V1 stepper and load-cell slots are zero. The ADC appears later in the [V1 parcel](../app/src/main/java/org/afferfree/V1Parcel.java). Callback 2 reports a long error, including 100 on timeout.
 
@@ -95,11 +95,15 @@ Register with transaction 48, passing the strong callback binder, a nullable str
 | 61–64 | Motor rpm, speed and incline motor serials and board ID |
 | 82, 88 | Tread control flags and direct controller feature test |
 
-One-way callback 1 carries an int presence flag and [TreadData](../app/src/main/java/org/afferfree/TreadParcel.java). Fields 1–40 match the getter numbers. Fields 65 and 67 carry the lock state and control flags. The service writes 74 fields. It reports a conservative locked value in this legacy interface when the controller cannot establish the lock state. The unified API omits the unknown field.
+One-way callback 1 carries an int presence flag and [TreadData](../app/src/main/java/org/afferfree/TreadParcel.java). Fields 1–40 match the getter numbers. Fields 65 and 67 carry the lock state and control flags. The service writes 79 fields. Fields 75–76 default to zero on Prism. Fields 77–79 report ADC calibration on supported L/B controllers. It reports a conservative locked value in this legacy interface when the controller cannot establish the lock state. The unified API omits the unknown field.
 
 Callback 2 reports errors including 22 on timeout. Lock state comes from the controller report. The service does not read or change PINs. [Command checks](EQUIPMENT.md#tread) apply to both Binder APIs. A one-way call cannot return a rejection to its caller. Prefer the synchronous client AAR when the caller needs immediate error feedback.
 
-## Bike+
+## Bike+ and FlatIron
+
+The original Bike, Titan and FlatIron all use the 65-field BikeData layout, including a 15-int error map at field 26, the five-int extension at 62, and empty power-meter firmware, serial and reset metadata at 63–65. Unavailable fields carry neutral values. FlatIron supports the nullable transaction 14 snapshot and callback data only. Raw power is in hundredths of a watt. Use the client API for brake position and system state.
+
+The following command and diagnostic transactions apply to Titan.
 
 The target is the 2.4.490 Bike+ API. The service returns a nullable snapshot and expires readings after 500 ms without an update. Individual metric getters throw when offline. The raw 256-byte packet, frame time, error history, load-cell fields and extension data follow the six core fields in [BikeParcel](../app/src/main/java/org/afferfree/BikeParcel.java). Hardware version, legacy ADC and V3 extensions have no corresponding Titan reading and use empty, zero and null respectively.
 

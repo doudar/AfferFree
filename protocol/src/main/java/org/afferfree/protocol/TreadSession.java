@@ -8,18 +8,32 @@ import java.util.function.LongSupplier;
 public final class TreadSession implements AutoCloseable {
     private final Transport port;
     private final LongSupplier now;
+    private final boolean variant;
     private Prism platform;
     private TreadStatus last;
     private long received;
     private boolean waitingForStop;
     private boolean closed;
 
-    public TreadSession(Transport port) { this(port, System::nanoTime); }
+    public TreadSession(Transport port) { this(port, System::nanoTime, false); }
+
+    /** The L/B controllers first appear with the 3.x layout. Leave their motor interface disabled. */
+    public TreadSession(Transport port, int product) {
+        this(port, System::nanoTime, product == Prism.PRODUCT_L || product == Prism.PRODUCT_B);
+        if (product != Prism.PRODUCT && !variant) throw new IllegalArgumentException("Unknown Prism product");
+    }
 
     TreadSession(Transport port, LongSupplier now) {
+        this(port, now, false);
+    }
+
+    private TreadSession(Transport port, LongSupplier now, boolean variant) {
         this.port = port;
         this.now = now;
+        this.variant = variant;
     }
+
+    public boolean isVariant() { return variant; }
 
     public synchronized Prism connect() throws IOException {
         if (closed) throw new IOException("Port closed");
@@ -38,7 +52,8 @@ public final class TreadSession implements AutoCloseable {
         if (platform == null || closed) throw new IOException("No identified Prism controller");
         try {
             byte[] reply = Exchange.request(port, Prism.poll(), platform.statusSize, Prism.TIMEOUT_MS, now);
-            last = new TreadStatus(reply, platform.supports(Prism.VALID_FOOTERS));
+            last = new TreadStatus(reply, platform.supports(Prism.VALID_FOOTERS), variant,
+                    platform.supports(Prism.SLEEP_LOCK), variant && platform.supports(Prism.ADC_CALIBRATION));
             received = now.getAsLong();
             if (last.speed == 0 && last.targetSpeed == 0) waitingForStop = false;
             return last;
@@ -51,6 +66,7 @@ public final class TreadSession implements AutoCloseable {
 
     /** Transmit once. A stop does not require proof of unlock. Never initiate a belt start. */
     public synchronized void adjust(Prism.Control command, int tenths) throws IOException {
+        if (variant) throw new IllegalStateException("Prism L/B telemetry only");
         if (platform == null || closed) throw new IOException("No identified Prism controller");
         command.validate(tenths);
         if (command.isStop(tenths)) {

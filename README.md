@@ -9,13 +9,16 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. 
 | Original Bike (V1) | Cadence, watts, resistance, sensor ADC when available | Manual resistance knob | Dedicated FTDI USB serial, built-in SensorData or read-only MetricsService on supported tablets |
 | Bike+ (Titan) | Cadence, watts, resistance, targets, motor position | Resistance, target power, position, homing and calibration | USB `317e:a005` |
 | Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Speed and incline targets, belt stop | USB `317e:a004` |
-| Tread+ (Aurora) | [Diagnostics only](docs/EQUIPMENT.md#tread-aurora) | None | Platform, service visibility and local USB grants |
+| Tread (Prism L/B) | Experimental speed, incline and safety telemetry | None | USB `317e:a00e` or `317e:a00f` |
+| FlatIron | Experimental cadence, watts, estimated resistance, brake position and state | None | FTDI USB `317e:a00b` |
+| Tread+ (Aurora) | [Diagnostics only](docs/EQUIPMENT.md#tread-aurora) | None | Platform or Aurora Refresh `317e:a008` |
+| Row (Caesar), Phoenix | [Diagnostics only](docs/EQUIPMENT.md#stock-callback-checks) | None | Platform, `317e:a006` or `317e:a00d` |
 
 **Hardware status** — Experimental. A separate Android app received [live SensorData readings on a stationary original Bike](docs/EQUIPMENT.md#hardware-verification). A [Bike+ tester](https://github.com/doudar/AfferFree/issues/1) reported working USB telemetry. Original Bike readings under load, the FTDI adapter and physical Tread operation still need verification. Tread+ (Aurora) uses a different controller.
 
 ## Install and start
 
-**Tread+ owners** can open the dashboard with the belt stopped. AfferFree shows the services and USB devices it can see. Leave USB permissions and Peloton services unchanged. This check works without granting an FTDI adapter to AfferFree.
+**Tread+ owners** can open the dashboard with the belt stopped. AfferFree shows the services and USB devices it can see. Leave USB permissions and Peloton services unchanged. Tap **Check stock callback** to check for one reading on a recognized stock service. No FTDI grant is needed. Row and Phoenix owners can use the same check while the equipment is idle.
 
 Download the service APK and the client AAR from the same [GitHub release](https://github.com/doudar/AfferFree/releases) or [CI build](https://github.com/doudar/AfferFree/actions/workflows/build-release.yml). A build labeled `test-key` uses a temporary signing certificate. An installed APK with a different signature must be uninstalled before installing that build.
 
@@ -33,7 +36,7 @@ On an original Bike tablet, leave SensorData installed and unlock the tablet. Af
 
 **Only one reader can hold the built-in serial port.** Close other apps using the sensors. If two consecutive reads fail while AfferFree holds the passive binding, it releases the binding and asks Android once to stop the Affernet service. Other clients can keep it running.
 
-For USB, attach one supported controller and grant access when prompted. For a dedicated original Bike FTDI adapter, choose AfferFree from Android's USB chooser. A selected USB controller takes priority. Access may need to be granted again after unplugging.
+For USB, attach one supported controller and grant access when prompted. For a dedicated original Bike FTDI adapter, choose AfferFree from Android's USB chooser. A conflicting platform or diagnostic controller prevents the adapter from opening. Access may need to be granted again after unplugging.
 
 **Bike+ opens and closes without readings?** Use the separate [USB debug build and capture guide](docs/BIKE_PLUS_USB.md). It records interface claims, CDC setup, initial transfers and per-second byte and sample counts. Give AfferFree exclusive access to the controller during the test. A second reader can lose its connection when Android claims the USB interfaces.
 
@@ -76,13 +79,15 @@ Each sample file contains four synthetic readings. The third Bike sample reports
 & $af monitor auto
 & $af monitor bike COM4
 & $af monitor tread COM5
+& $af monitor flatiron COM7 captures/flatiron.bin
+& $af replay captures/flatiron.bin flatiron
 New-Item -ItemType Directory -Force captures
 & $af monitor plus COM6 captures/ride.bin
 & $af replay captures/ride.bin v2
 & $af inspect COM6 diagnostics
 ```
 
-Stop a monitor with Ctrl+C before opening the same port again. Automatic selection looks for exactly one Bike+ or Tread. Select `bike` explicitly for generic USB serial adapters. Captures require a new filename and may include equipment identifiers. Keep them private. The monitor prints the replay format for the connected controller.
+Stop a monitor with Ctrl+C before opening the same port again. Automatic selection looks for exactly one Bike+, FlatIron or Tread. Select `bike` explicitly for generic USB serial adapters. Captures require a new filename and may include equipment identifiers. Keep them private. The monitor prints the replay format for the connected controller.
 
 ## Build and release
 

@@ -189,6 +189,38 @@ public class EquipmentTest {
         }
     }
 
+    @Test public void variantHealthLockAndAdcLayoutIsReadOnly() throws Exception {
+        byte[] data = tread();
+        ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 513).putInt(201, 256)
+                .put(205, (byte) 0).putShort(206, (short) 123).putShort(208, (short) 1789).put(210, (byte) 1);
+        seal(data);
+        TreadStatus legacy = new TreadStatus(data, true);
+        assertEquals(0, legacy.health);
+        assertEquals(16777216, legacy.sleepLock());
+        byte[] platform = identity(30, 0x88);
+        platform[33] = 3;
+        platform[251] += 3;
+        for (int product : new int[]{Prism.PRODUCT_L, Prism.PRODUCT_B}) {
+            Port port = new Port(platform, data);
+            try (TreadSession session = new TreadSession(port, product)) {
+                assertTrue(session.connect().supports(Prism.ADC_CALIBRATION));
+                TreadStatus status = session.poll();
+                assertEquals("513", status.boardHardware());
+                assertEquals(256, status.health);
+                assertEquals(0, status.sleepLock());
+                assertEquals(123, status.adcLow);
+                assertEquals(1789, status.adcHigh);
+                assertTrue(status.adcCalibrated);
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.SPEED, 0));
+                assertThrows(IllegalStateException.class, () -> session.adjust(Prism.Control.INCLINE, 35));
+                assertEquals(2, port.writes.size());
+            }
+        }
+        TreadStatus noLock = new TreadStatus(data, true, true, false, true);
+        assertEquals(-1, noLock.sleepLock());
+        assertEquals(123 << 8, noLock.adcLow);
+    }
+
     @Test public void treadWireVectorsAndSingleMotorWrite() throws Exception {
         String padding = "00".repeat(63);
         String poll = "edfedec0f402f6f7010000000200000000" + padding + "6f060000efbeadde";

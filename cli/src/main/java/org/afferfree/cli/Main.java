@@ -4,6 +4,7 @@ import org.afferfree.protocol.BikeSession;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Diagnostics;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.StatusStream;
 import org.afferfree.protocol.Titan;
@@ -43,12 +44,12 @@ public final class Main {
         if (args.length == 0 || args[0].equals("help")) {
             System.out.println("""
                     afferfree list
-                    afferfree monitor [bike|plus|tread] PORT [NEW_CAPTURE.bin]
+                    afferfree monitor [bike|plus|flatiron|tread] PORT [NEW_CAPTURE.bin]
                     afferfree send PORT COMMAND [VALUE]
                     afferfree encode COMMAND [VALUE]
                     afferfree inspect PORT board|diagnostics|log|head
-                    afferfree replay CAPTURE.bin [v2|bike|tread|tread206|tread256]
-                    Use auto for a single Bike+ or Tread. Specify bike for an original Bike adapter.
+                    afferfree replay CAPTURE.bin [v2|bike|flatiron|tread|tread206|tread256]
+                    Use auto for a single Bike+, FlatIron or Tread. Specify bike for an original Bike adapter.
                     Tread commands: speed MPH, incline PERCENT, stop-belt
                     Bike+ commands:""");
             for (Control c : Control.values()) {
@@ -71,6 +72,12 @@ public final class Main {
                     switch (format) {
                         case "v2", "plus" -> replay(in, format.equals("v2"));
                         case "bike" -> replayBike(in);
+                        case "flatiron" -> {
+                            byte[] frame;
+                            while ((frame = in.readNBytes(FlatironSession.RESPONSE)).length > 0) {
+                                print(FlatironSession.replay(frame));
+                            }
+                        }
                         case "tread", "tread206", "tread256" -> replayTread(in, format);
                         default -> check(false);
                     }
@@ -80,6 +87,7 @@ public final class Main {
                 check(args.length >= 2);
                 Family family = switch (args[1]) {
                     case "bike" -> Family.BIKE;
+                    case "flatiron" -> Family.FLATIRON;
                     case "plus" -> Family.PLUS;
                     case "tread" -> Family.TREAD;
                     default -> null;
@@ -167,7 +175,8 @@ public final class Main {
             System.out.println(HEX.formatHex(encoded));
             return;
         }
-        try (TreadSession session = new TreadSession(new SerialPortTransport(args[1], Family.TREAD))) {
+        SerialPortTransport port = new SerialPortTransport(args[1], Family.TREAD);
+        try (TreadSession session = new TreadSession(port, port.prismProduct())) {
             session.connect();
             if (!command.isStop(tenths)) session.poll();
             session.adjust(command, tenths);
@@ -191,8 +200,16 @@ public final class Main {
                     return s.bytes();
                 };
             }
+            case FLATIRON -> {
+                FlatironSession session = new FlatironSession(port);
+                yield () -> {
+                    FlatironSession.Status s = session.poll();
+                    print(s);
+                    return s.bytes();
+                };
+            }
             case TREAD -> {
-                TreadSession session = new TreadSession(port);
+                TreadSession session = new TreadSession(port, port.prismProduct());
                 Prism p = session.connect();
                 String format = p.statusSize == 206 ? "tread206" : p.supports(Prism.VALID_FOOTERS)
                         ? "tread" : "tread256";
@@ -242,6 +259,7 @@ public final class Main {
                     out.write(sample);
                     Thread.sleep(switch (port.family) {
                         case PLUS -> Titan.INTERVAL_MS;
+                        case FLATIRON -> FlatironSession.INTERVAL_MS;
                         case BIKE -> V1.INTERVAL_MS;
                         case TREAD -> Prism.INTERVAL_MS;
                     });
@@ -280,6 +298,11 @@ public final class Main {
         }
         if (frames[0] == 0) throw new IOException("No complete Tread frames");
         System.err.printf("%d samples, %d bytes skipped%n", frames[0], stream.skippedBytes());
+    }
+
+    private static void print(FlatironSession.Status s) {
+        System.out.printf(Locale.ROOT, "FlatIron  %3d rpm  %4d W  resistance %d  brake %d  state %d%n",
+                s.rpm, s.watts, s.resistance, s.brakePosition, s.systemState);
     }
 
     private static void print(V1Status s) {

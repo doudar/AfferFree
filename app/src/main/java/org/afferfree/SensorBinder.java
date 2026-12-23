@@ -33,8 +33,9 @@ abstract class SensorBinder extends Binder {
         if (code == register || code == register + 1) {
             if (out == null) return false;
             IBinder target = in.readStrongBinder();
-            if (code == register && register == 48) in.readString(); // optional Tread argument
-            in.readString(); // package name
+            // 2.4.444 provides just the callback. Later callers add one or two strings.
+            if (code == register && register == 48 && in.dataAvail() > 0) in.readString();
+            if (in.dataAvail() > 0) in.readString();
             listeners.update(target, code == register);
             out.writeNoException();
             return true;

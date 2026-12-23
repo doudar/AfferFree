@@ -32,6 +32,7 @@ public class UsbPortTest {
         final ArrayDeque<byte[]> packets = new ArrayDeque<>();
         int busy = -1, codingResult = 7, stateResult, shortWrite = -1, closes;
         boolean ftdi, emptyAtDeadline;
+        int divisor;
 
         void enqueue(byte[] frame) {
             for (int i = 0; i < frame.length; i += 64) {
@@ -51,6 +52,7 @@ public class UsbPortTest {
             assertEquals(0, index);
             if (ftdi) {
                 assertEquals(0x40, type);
+                if (request == 3) divisor = value;
                 return 0;
             }
             assertEquals(0x21, type);
@@ -248,6 +250,45 @@ public class UsbPortTest {
             logged("phase=identify bulk-OUT requested=4 rc=2");
             assertEquals(1, io.writes.size());
             assertTrue(io.timeouts.isEmpty());
+        }
+    }
+
+    @Test public void diagnosticProductsNeverClaimUsb() {
+        for (Machine type : Machine.values()) {
+            if (!type.diagnosticsOnly()) continue;
+            assertThrows(IOException.class, () -> new UsbPort(type, TITAN, io, trace));
+        }
+        assertTrue(io.claimed.isEmpty());
+        assertTrue(io.controls.isEmpty());
+        assertTrue(io.writes.isEmpty());
+    }
+
+    @Test public void flatironUsesItsOwnBaudAndPublishesAReadOnlyBikeSnapshot() throws Exception {
+        io.ftdi = true;
+        var layout = new UsbPort.Layout(-1, 0, 0x81, 1, 64);
+        try (var session = new org.afferfree.protocol.FlatironSession(new UsbPort(Machine.FLATIRON, layout, io, trace))) {
+            assertEquals(26, io.divisor);
+            io.packets.add(new byte[]{1, 0, 1, 3, 4, 2, 10, 6, 80, 1, 74, 1, 19, 1, 6, 59, 0});
+            var sample = session.poll();
+            assertEquals(1, io.writes.size());
+            assertEquals(64, io.writes.get(0).length);
+            var out = android.os.Parcel.obtain();
+            try {
+                V1Parcel.writeFlatiron(out, sample);
+                out.setDataPosition(0);
+                assertEquals(1, out.readInt());
+                assertEquals(80, out.readLong());
+                assertEquals(27500, out.readLong());
+                assertEquals(0, out.readLong());
+                assertEquals(0, out.readLong());
+                assertEquals(52, out.readInt());
+                assertEquals(52, out.readInt());
+                assertEquals("", out.readString());
+                assertArrayEquals(sample.bytes(), out.createByteArray());
+                BikeBinderTest.readBikeTail(out, 0, 330);
+            } finally {
+                out.recycle();
+            }
         }
     }
 

@@ -10,13 +10,23 @@ public final class TreadStatus {
     private final ByteBuffer data;
     public final int speed, incline, targetSpeed, targetIncline, maxSpeed, maxIncline;
     public final int state, scState, key, person, rpm, controls, health;
+    public final int adcLow, adcHigh;
+    public final boolean adcCalibrated;
+    private final boolean modern;
+    private final int lock;
     public final String firmware, scFirmware;
 
     public TreadStatus(byte[] frame, boolean requireFooter) {
+        this(frame, requireFooter, false, true, false);
+    }
+
+    /** The controller family selects the layout. Feature bit 7 alone cannot distinguish them. */
+    public TreadStatus(byte[] frame, boolean requireFooter, boolean modern, boolean lockPresent, boolean adcPresent) {
         if (frame.length != Prism.SIZE && frame.length != Prism.LEGACY_SIZE) {
             throw new IllegalArgumentException("Unexpected Prism packet length");
         }
         packet = frame.clone();
+        this.modern = modern;
         data = ByteBuffer.wrap(packet);
         if (data.getInt(0) != HEADER) throw new IllegalArgumentException("Invalid Prism header");
         if (requireFooter && !validFooter(packet)) {
@@ -53,7 +63,15 @@ public final class TreadStatus {
         key = u8(134);
         rpm = u8(153);
         controls = u8(195) & 15;
-        health = u8(201) & 127;
+        health = modern ? Integer.reverseBytes(data.getInt(201)) : u8(201) & 127;
+        lock = !lockPresent ? -1 : modern ? u8(205) : data.getInt(202);
+        int adc = lockPresent ? 206 : 205;
+        if (adcPresent && (!modern || packet.length < adc + 5)) {
+            throw new IllegalArgumentException("Invalid Prism calibration layout");
+        }
+        adcLow = adcPresent ? littleShort(adc) : 0;
+        adcHigh = adcPresent ? littleShort(adc + 2) : 0;
+        adcCalibrated = adcPresent && u8(adc + 4) == 1;
     }
 
     static boolean validFooter(byte[] packet) {
@@ -69,7 +87,10 @@ public final class TreadStatus {
         return new String(packet, offset, 16, StandardCharsets.ISO_8859_1).trim();
     }
 
-    public String boardHardware() { return Integer.toString(data.getInt(12)); }
+    public String boardHardware() {
+        int word = data.getInt(12);
+        return Integer.toString(modern ? Integer.reverseBytes(word) : word);
+    }
     public String boardSerial() { return serial(20); }
     public String chassisSerial() { return serial(36); }
     public int[] motorErrors() {
@@ -133,5 +154,5 @@ public final class TreadStatus {
     public int keyDebounce() { return u8(187); }
     public int motorType() { return u8(188); }
     public int processorId() { return littleShort(189); }
-    public int sleepLock() { return data.getInt(202); }
+    public int sleepLock() { return lock; }
 }

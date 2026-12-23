@@ -141,11 +141,12 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 
 | Constants | Bundle type | Meaning |
 | --- | --- | --- |
-| `MACHINE` | String | `BIKE`, `BIKE_PLUS` or `TREAD` |
+| `MACHINE` | String | `BIKE`, `BIKE_PLUS`, `FLATIRON` or `TREAD` |
 | `SOURCE` | String | `AfferFree.USB` (`"usb"`), `AfferFree.SENSOR_DATA` (`"sensor_data"`) or `AfferFree.METRICS_SERVICE` (`"metrics_service"`). The last two are original Bike sources. |
 | `RECEIVED_MS` | long | Android elapsed realtime in ms when the service completed the reading |
 | `SEQUENCE` | long | Increasing counter within the service lifetime |
-| `RPM`, `RESISTANCE` | int | Bike crank rpm and resistance 0–100 |
+| `RPM`, `RESISTANCE` | int | Bike crank rpm and resistance 0–100. FlatIron resistance is estimated from brake position. |
+| `BRAKE_POSITION`, `SYSTEM_STATE` | int | FlatIron USB brake position 0–640 and raw system state. These may be absent from a native Grupetto snapshot. |
 | `WATTS` | double | Bike power in watts |
 | `ADC` | int | Original Bike sensor reading when available |
 | `TARGET_RESISTANCE`, `MOTOR_POSITION`, `TARGET_WATTS` | int | Bike+ targets and motor position. Target watts is present during power mode |

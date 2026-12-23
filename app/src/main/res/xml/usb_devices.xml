@@ -1,6 +1,9 @@
 <resources>
     <usb-device vendor-id="12670" product-id="40965" />
     <usb-device vendor-id="12670" product-id="40964" />
+    <usb-device vendor-id="12670" product-id="40971" />
+    <usb-device vendor-id="12670" product-id="40974" />
+    <usb-device vendor-id="12670" product-id="40975" />
     <usb-device vendor-id="1027" product-id="24577" />
     <usb-device vendor-id="1027" product-id="24597" />
 </resources>

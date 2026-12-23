@@ -19,6 +19,7 @@ import android.widget.Toast;
 import org.afferfree.client.AfferFree;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.V1Status;
 
@@ -83,7 +84,9 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private boolean bound, sending;
     private String displayedSource;
     private Action selected;
-    private Button command, send;
+    private Button command, send, checkCallback;
+    private java.util.concurrent.Future<?> callbackCheck;
+    private boolean displayedReadOnly;
     private EditText value;
     private TextView range, state, hint, watts, rpm, resistance, details;
     private TextView firstLabel, secondLabel, thirdLabel, controller, actionTitle, actionHint;
@@ -100,6 +103,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         });
         command = findViewById(R.id.command);
         send = findViewById(R.id.send);
+        checkCallback = findViewById(R.id.check_callback);
+        checkCallback.setOnClickListener(v -> checkCallback());
         value = findViewById(R.id.value);
         range = findViewById(R.id.range);
         state = findViewById(R.id.state);
@@ -192,14 +197,38 @@ public final class Dashboard extends Activity implements ServiceConnection {
         }
     };
 
+    private void checkCallback() {
+        Machine target = displayed;
+        if (bike == null || target != bike.machine() || ControllerProbe.action(target) == null) return;
+        checkCallback.setEnabled(false);
+        hint.setText(R.string.checking_callback);
+        BikeService service = bike;
+        callbackCheck = writes.submit(() -> {
+            if (service.machine() != target) return;
+            String result = ControllerProbe.inspect(getApplicationContext(), target);
+            if (Thread.currentThread().isInterrupted()) return;
+            ui.post(() -> {
+                if (isDestroyed() || displayed != target || bike != service) return;
+                hint.setText(result);
+                checkCallback.setEnabled(true);
+            });
+        });
+    }
+
     private void configure(Machine machine, String source) {
-        if (displayed == machine && source.equals(displayedSource)) return;
+        boolean readOnly = machine == Machine.FLATIRON
+                || (machine == Machine.TREAD && bike != null && bike.readOnlyTread());
+        if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly) return;
+        if (callbackCheck != null) callbackCheck.cancel(true);
+        displayedReadOnly = readOnly;
+        checkCallback.setVisibility(ControllerProbe.action(machine) == null ? View.GONE : View.VISIBLE);
+        checkCallback.setEnabled(true);
         displayed = machine;
         displayedSource = source;
         boolean tread = machine == Machine.TREAD;
-        boolean controls = machine == Machine.PLUS || tread;
+        boolean controls = machine == Machine.PLUS || (tread && !readOnly);
         if (controls && (selected.tread != null) != tread) select(tread ? Action.GRADE : Action.RESISTANCE);
-        readings.setVisibility(machine == Machine.NONE || machine == Machine.AURORA ? View.GONE : View.VISIBLE);
+        readings.setVisibility(machine == Machine.NONE || machine.diagnosticsOnly() ? View.GONE : View.VISIBLE);
         metricsTitle.setVisibility(readings.getVisibility());
         firstLabel.setText(tread ? R.string.speed_label : R.string.power);
         secondLabel.setText(tread ? R.string.grade_label : R.string.rpm);
@@ -214,18 +243,25 @@ public final class Dashboard extends Activity implements ServiceConnection {
             };
             case TREAD -> R.string.tread_usb;
             case AURORA -> R.string.aurora;
+            case CAESAR -> R.string.caesar;
+            case PHOENIX -> R.string.phoenix;
+            case V3 -> R.string.v3;
+            case UNSUPPORTED -> R.string.unsupported;
+            case FLATIRON -> R.string.flatiron;
         });
         actionTitle.setText(switch (machine) {
             case NONE -> R.string.connection_title;
             case PLUS -> R.string.control;
             case BIKE -> R.string.manual_title;
-            case TREAD -> R.string.tread_control;
-            case AURORA -> R.string.aurora_title;
+            case TREAD -> readOnly ? R.string.reader_title : R.string.tread_control;
+            case FLATIRON -> R.string.reader_title;
+            default -> R.string.diagnostic_title;
         });
         actions.setVisibility(controls ? View.VISIBLE : View.GONE);
         actionHint.setVisibility(controls ? View.GONE : View.VISIBLE);
         actionHint.setText(machine == Machine.AURORA ? R.string.aurora_hint
-                : machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
+                : machine.diagnosticsOnly() ? R.string.diagnostic_hint
+                : readOnly ? R.string.reader_hint : machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
     }
 
     private static String decimal(int tenths) {
@@ -246,21 +282,22 @@ public final class Dashboard extends Activity implements ServiceConnection {
     }
 
     private void render(Machine machine, String message, BikeStatus s, V1Status v, TreadParcel t) {
-        if (machine == Machine.AURORA && displayed == machine) return;
+        if (machine.diagnosticsOnly() && displayed == machine) return;
+        FlatironSession.Status flat = machine == Machine.FLATIRON && bike != null ? bike.flatiron() : null;
         String source = machine == Machine.BIKE && bike != null ? bike.bikeSource() : AfferFree.USB;
         configure(machine, source);
-        boolean live = s != null || t != null || v != null;
-        send.setEnabled(!sending && (s != null || t != null));
+        boolean live = s != null || t != null || v != null || flat != null;
+        send.setEnabled(!displayedReadOnly && !sending && (s != null || t != null));
         send.setAlpha(send.isEnabled() ? 1f : 0.45f);
         state.setText(message);
         state.setTextColor(live ? 0xffc2f861 : 0xffffd08c);
-        if (machine == Machine.AURORA) {
-            hint.setText(R.string.aurora_status);
+        if (machine.diagnosticsOnly()) {
+            hint.setText(machine == Machine.AURORA ? R.string.aurora_status : R.string.diagnostic_status);
             details.setText(R.string.checking);
             writes.execute(() -> {
-                String report = AuroraDiagnostics.snapshot(getApplicationContext());
+                String report = ControllerDiagnostics.snapshot(getApplicationContext(), machine);
                 ui.post(() -> {
-                    if (!isDestroyed() && displayed == Machine.AURORA) details.setText(report);
+                    if (!isDestroyed() && displayed == machine) details.setText(report);
                 });
             });
             return;
@@ -283,6 +320,11 @@ public final class Dashboard extends Activity implements ServiceConnection {
             details.setText(getString(R.string.tread_details, decimal(t.value(TreadParcel.TARGET_SPEED)),
                     decimal(t.value(TreadParcel.TARGET_INCLINE)), lock, t.value(TreadParcel.RPM),
                     t.value(TreadParcel.STATE), reading(t.firmware())));
+        } else if (flat != null) {
+            watts.setText(Integer.toString(flat.watts));
+            rpm.setText(Integer.toString(flat.rpm));
+            resistance.setText(Integer.toString(flat.resistance));
+            details.setText(getString(R.string.flatiron_details, flat.brakePosition, flat.systemState));
         } else if (v != null) {
             watts.setText(getString(R.string.number, Math.round(v.watts())));
             rpm.setText(getString(R.string.number, v.rpm));
@@ -313,6 +355,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     @Override protected void onStop() {
         ui.removeCallbacks(refresh);
+        if (callbackCheck != null) callbackCheck.cancel(true);
+        displayed = null;
         if (bound) unbindService(this);
         bike = null;
         super.onStop();

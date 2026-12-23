@@ -6,7 +6,7 @@ import org.afferfree.protocol.BikeStatus;
 
 import java.util.StringJoiner;
 
-/** Writes a nullable 2.4.490 BikeData value, including the AIDL presence word. */
+/** Nullable BikeData through the 3.6.2 tail, keeping the older prefixes in wire order. */
 final class BikeParcel {
     private BikeParcel() {}
 
@@ -71,5 +71,12 @@ final class BikeParcel {
         p.writeInt(s.baseline);
         p.writeInt(s.health);
         p.writeIntArray(s.extendedErrors());
+        writePowerMeterDefaults(p);
+    }
+
+    static void writePowerMeterDefaults(Parcel p) {
+        p.writeString(""); // firmware
+        p.writeString(""); // serial
+        p.writeInt(0); // last zero reset
     }
 }

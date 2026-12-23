@@ -8,6 +8,7 @@ import org.afferfree.client.IAfferFree;
 import org.afferfree.client.IMetricsListener;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.V1Status;
 
@@ -75,6 +76,16 @@ final class ServiceApi extends IAfferFree.Stub {
         b.putDouble(WATTS, s.watts());
         b.putInt(RESISTANCE, s.resistance);
         if (s.adc >= 0) b.putInt(ADC, s.adc);
+        publish(b);
+    }
+
+    void flatiron(FlatironSession.Status s, long received) {
+        Bundle b = sample(FLATIRON, USB, received);
+        b.putInt(RPM, s.rpm);
+        b.putDouble(WATTS, s.watts);
+        b.putInt(RESISTANCE, s.resistance);
+        b.putInt(BRAKE_POSITION, s.brakePosition);
+        b.putInt(SYSTEM_STATE, s.systemState);
         publish(b);
     }
 

@@ -1,10 +1,10 @@
-# Original Bike and Tread protocols
+# Controller identification and protocols
 
 The Android service and desktop CLI use the same parsers. All offsets below are zero-based. The live transports are exclusive. Do not connect a second serial reader to a port in use by another service.
 
 ## Source selection
 
-AfferFree uses one source of readings at a time. A selected USB controller takes priority, even if opening it fails. Without one, an original Bike tablet can use its built-in serial port through SensorData. If SensorData is unavailable or fails to recover, AfferFree tries read-only workout metrics. A lost connection clears the current reading.
+AfferFree uses one source of readings at a time. A supported USB controller takes priority when it agrees with the platform. A conflicting identity, a bootloader or a diagnostic-only platform prevents a USB connection. Without one, an original Bike tablet can use its built-in serial port through SensorData. If SensorData is unavailable or fails to recover, AfferFree tries read-only workout metrics. A lost connection clears the current reading.
 
 Connect one supported controller or dedicated serial adapter. AfferFree checks the controller identity before using the Bike+ or Tread protocol. It considers a generic FTDI adapter only after Android grants access. Unplugging a controller discards its readings. No command is retried on a new connection.
 
@@ -66,17 +66,37 @@ AfferFree releases the serial connection and passive binding before subscribing 
 
 The dashboard labels this source **MetricsService**. If the service sends nothing, try opening a Peloton ride. AfferFree allows five seconds for a first complete sample and six seconds between samples. If that window expires, it detaches the listener and retries from SensorData with the normal backoff. A selected USB controller takes priority at the next device check.
 
+## FlatIron
+
+The Android reader and CLI select `flatiron` only with USB `317e:a00b` for direct reads. The original Bike and FlatIron both use FTDI, with different setup and framing. FlatIron uses 115,200 baud. The only request is a ride-data read every 33 ms, with a 200 ms reply budget. The unencoded request holds a one-byte sequence, read type 0, category 2, command 0, length 0 and CRC-16/KERMIT (high byte first). COBS encoding, a zero terminator and padding produce a 64-byte write.
+
+A valid acknowledgement echoes the sequence, category and command with type 4 and a six-byte payload. The payload holds one byte of cadence, big-endian 16-bit brake position and whole watts, then a state byte. The [reader](../protocol/src/main/java/org/afferfree/protocol/FlatironSession.java) checks the checksum and range before publishing. It interpolates the 20-point resistance curve with session-local brake smoothing and hysteresis. Watts come directly from the packet, so readings can differ from the stock power filter.
+
+The CLI captures 13 decoded bytes per reply. Replay checks the CRC and estimates resistance without time-based smoothing. No brake, power-meter, reprogramming or reset commands are implemented. USB hardware verification is still needed.
+
 ## Tread+ (Aurora)
 
-On Android, the service checks `Settings.Global["peloton_platform"]` before selecting a USB controller, including after boot, a grant or a reconnect. An explicit `aurora` or `aurora-` variant takes precedence over a shared G700 tablet and any USB grant. The FTDI IDs `0403:6001` and `0403:6015` alone cannot identify a Tread+. If the platform changes to Aurora, the service releases its previous reader.
+On Android, the service checks `Settings.Global["peloton_platform"]` before selecting a USB controller, including after boot, a grant or a reconnect. An explicit `aurora` or `aurora-` variant takes precedence over a shared G700 tablet and any USB grant. The FTDI IDs `0403:6001` and `0403:6015` alone cannot identify a Tread+. If the platform changes to Aurora, the service releases its previous reader. USB `317e:a008` identifies Aurora Refresh even when the platform setting is missing.
 
 With the belt stopped, open AfferFree and photograph the dashboard. The snapshot shows the tablet, app and service versions, whether Android can resolve the stock `IAuroraInterface` and `ITreadInterface` actions, MetricsService access, and USB IDs with **AfferFree’s own grants**. Reopen the dashboard to refresh it. Service visibility alone cannot verify telemetry.
 
 Both the equipment and USB client bindings return no sample and explain the wait through `getConnectionError()`. AfferFree opens no controller, requests no USB permission, and leaves Peloton services running. The Prism protocol below applies only to the standard Tread.
 
+## Stock callback checks
+
+The dashboard refreshes service metadata on entry. **Check stock callback** separately asks the installed stock package for one data callback. The app checks the service component, version and Binder descriptor. It uses only register and unregister (transactions 1 and 2), sends the callback binder alone on 2.4.444 and includes its package name on newer builds. The caller waits at most 3.5 seconds. A silent controller at rest gives an inconclusive result. These checks publish no workout data and never request USB access.
+
+| Identity | Stock action in `com.onepeloton.affernetservice` | Expected data |
+| --- | --- | --- |
+| Aurora | `IAuroraInterface` | 68, 74, 76 or 79 TreadData fields. Shows speed and incline as raw integers. |
+| Row / Caesar (`317e:a006`) | `ICaesarInterface` | 84 fields. Shows power and stroke rate. |
+| Phoenix (`317e:a00d`) | `phoenix.IPhoenixInterface` | Two length-prefixed 28-byte records. The 3.6.2 reader accepts two optional integer arrays and shows only their lengths. |
+
+The supported stock builds are 2.4.444, 2.4.490, 3.0.1, 3.4.1 and 3.6.2. Phoenix appears in the last two. Other versions get metadata only. V3 (`317e:a007`), the Aurora simulator and recognized bootloaders do not open a reader. The dashboard omits raw packets and identifiers from the callback. The client bindings stay offline.
+
 ## Tread
 
-This implementation targets **Prism**, USB `317e:a004` at 115,200 baud. Tread+ (Aurora) has a different protocol.
+The original **Prism** uses USB `317e:a004` at 115,200 baud. Prism L (`317e:a00e`) and Prism B (`317e:a00f`) use the same envelopes for telemetry only. Tread+ uses a separate service contract.
 
 ### Discovery and polling
 
@@ -102,7 +122,11 @@ This implementation targets **Prism**, USB `317e:a004` at 115,200 baud. Tread+ (
 | 201 | Health in the low seven bits |
 | 202–205 | Sleep and lock state when bit 7 is present. Zero is awake and unlocked |
 
-### Motor requests
+### Prism versions and motor requests
+
+The table above describes the 2.4.490 layout. For L/B, first seen in 3.x, the reader uses little-endian board hardware at 12–15 and health at 201–204. Bit 7 adds a one-byte lock at 205. Bit 9 adds two little-endian ADC shorts and a flag after the optional lock. The public dual-knob feature also requires tablet ODM SKU `PLTN-RTR01`, available on Android 12 or newer.
+
+The original `a004` product spans different decoders. Bit 7 alone cannot select a layout. With bytes `00 01 00 00 00` at 201–205 the 2.4.490 interpretation reports a nonzero lock and 3.x reports health 256 with lock zero. The app retains the existing conservative lock interpretation and motor format on `a004` until firmware-identified captures establish the mapping. The sampled 2.4.444 and 3.x services declare motor length 1. The 2.4.490 format below declares 64. The app never retries a command with another length.
 
 The speed operation is `F70915F4` and incline is `F70A16F4`. Both carry the target in byte 16 and a zero-padded data length of 64. An 84-byte reply must match the command and header. For checked replies, require a little-endian sum at 76 and final word at 80. A failed request invalidates the direct session. Control requests are never retried automatically.
 

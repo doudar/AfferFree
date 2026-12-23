@@ -62,6 +62,9 @@ public class SensorBinderTest {
                 assertEquals(0, in.readLong());
                 assertEquals(42, in.readInt());
                 assertEquals(42, in.readInt());
+                assertEquals("3.1", in.readString());
+                assertArrayEquals(new byte[12], in.createByteArray());
+                BikeBinderTest.readBikeTail(in, 654, 0);
                 count.incrementAndGet();
                 return true;
             }
@@ -72,7 +75,8 @@ public class SensorBinderTest {
         };
         V1Parcel sample = new V1Parcel(Samples.original());
         try {
-            transact(binder, 1, client, p -> {});
+            // Factory 2.4.444 registration has no trailing client string.
+            transact(binder, 1, p -> p.writeStrongBinder(callback), p -> {});
             transact(binder, 4, p -> p.writeInt(10000), p -> assertEquals(0, p.readInt()));
             binder.publish(sample::write);
             binder.publish(sample::write);
@@ -105,7 +109,7 @@ public class SensorBinderTest {
                 assertEquals(1, in.readInt());
                 assertEquals(10000L, in.readLong());
                 // Read the client's wire format independently of TreadParcel.
-                for (int field = 2; field <= 74; field++) {
+                for (int field = 2; field <= 79; field++) {
                     switch (field) {
                         case 11, 23, 24, 30 -> in.readLong();
                         case 2, 3, 4, 5, 8, 10, 25, 26, 27, 45, 46, 53, 54, 73 -> in.readString();

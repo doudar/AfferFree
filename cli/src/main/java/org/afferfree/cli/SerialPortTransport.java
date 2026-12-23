@@ -1,6 +1,7 @@
 package org.afferfree.cli;
 
 import com.fazecast.jSerialComm.SerialPort;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.Titan;
 import org.afferfree.protocol.Transport;
@@ -12,12 +13,14 @@ import java.util.List;
 
 final class SerialPortTransport implements Transport {
     private final SerialPort port;
-    enum Family { BIKE, PLUS, TREAD }
+    enum Family { BIKE, PLUS, TREAD, FLATIRON }
     final Family family;
 
     static Family model(int vendor, int product) {
         if (vendor == Titan.VENDOR && product == Titan.PRODUCT) return Family.PLUS;
-        if (vendor == Prism.VENDOR && product == Prism.PRODUCT) return Family.TREAD;
+        if (vendor == Prism.VENDOR && (product == Prism.PRODUCT || product == Prism.PRODUCT_L
+                || product == Prism.PRODUCT_B)) return Family.TREAD;
+        if (vendor == Titan.VENDOR && product == FlatironSession.PRODUCT) return Family.FLATIRON;
         if (vendor == 0x0403 && (product == 0x6001 || product == 0x6015)) return Family.BIKE;
         return null;
     }
@@ -28,6 +31,10 @@ final class SerialPortTransport implements Transport {
         return Arrays.stream(SerialPort.getCommPorts())
                 .filter(p -> model(p) != null)
                 .toList();
+    }
+
+    int prismProduct() {
+        return model(port) == Family.TREAD ? port.getProductID() : Prism.PRODUCT;
     }
 
     SerialPortTransport(String name, Family expected) throws IOException {
@@ -43,7 +50,11 @@ final class SerialPortTransport implements Transport {
                     .findFirst().orElseThrow(() -> new IOException("Port not found: " + name));
         }
         Family identified = model(port);
-        if (identified != null && identified != Family.BIKE && expected != null && identified != expected) {
+        if (port.getVendorID() == Titan.VENDOR && identified == null) {
+            throw new IOException("Unsupported controller");
+        }
+        if ((expected == Family.FLATIRON && identified != expected)
+                || (identified != null && identified != Family.BIKE && expected != null && identified != expected)) {
             throw new IOException("Wrong controller for " + expected);
         }
         if (expected == null && identified == Family.BIKE) {
@@ -51,6 +62,7 @@ final class SerialPortTransport implements Transport {
         }
         family = expected != null ? expected : identified != null ? identified : Family.PLUS;
         int baud = switch (family) {
+            case FLATIRON -> FlatironSession.BAUD;
             case BIKE -> V1.BAUD;
             case PLUS -> Titan.BAUD;
             case TREAD -> Prism.BAUD;

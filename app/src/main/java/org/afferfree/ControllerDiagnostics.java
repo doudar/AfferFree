@@ -12,16 +12,17 @@ import java.util.Collections;
 import java.util.Locale;
 
 /** Snapshot on dashboard entry. Only query package and USB metadata, never bind or open a port. */
-final class AuroraDiagnostics {
-    static final String ACTION = "com.onepeloton.affernetservice.IAuroraInterface";
+final class ControllerDiagnostics {
+    private ControllerDiagnostics() {}
 
-    private AuroraDiagnostics() {}
-
-    static String snapshot(Context context) {
-        return context.getString(R.string.aurora_details, BuildConfig.VERSION_NAME, Build.MODEL,
+    static String snapshot(Context context, Machine machine) {
+        String api = ControllerProbe.action(machine);
+        String actions = api == null ? context.getString(R.string.unavailable)
+                : api.substring(api.lastIndexOf('.') + 1) + " · " + action(context, api);
+        if (machine == Machine.AURORA) actions += "\nITreadInterface · " + action(context, TreadBinder.API);
+        return context.getString(R.string.controller_details, BuildConfig.VERSION_NAME, Build.MODEL,
                 Build.VERSION.SDK_INT, version(context, PassiveBikeBinding.PACKAGE),
-                action(context, ACTION), action(context, TreadBinder.API),
-                version(context, MetricsLink.PACKAGE), metrics(context), usb(context));
+                actions, version(context, MetricsLink.PACKAGE), metrics(context), usb(context));
     }
 
     private static String version(Context context, String pkg) {

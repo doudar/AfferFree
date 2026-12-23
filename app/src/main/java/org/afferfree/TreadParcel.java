@@ -9,7 +9,7 @@ final class TreadParcel {
     static final int STATE = 6, MAX_SPEED = 14, MAX_INCLINE = 15, SPEED = 17,
             INCLINE = 18, TARGET_SPEED = 19, TARGET_INCLINE = 20, PERSON = 21,
             SC_STATE = 28, KEY = 31, RPM = 44, LOCK = 65, CONTROLS = 67;
-    private static final int FIELDS = 74;
+    private static final int FIELDS = 79;
     private final Object[] fields = new Object[FIELDS + 1];
 
     private TreadParcel() {}
@@ -29,7 +29,8 @@ final class TreadParcel {
                 s.inclineMotorSerial(), s.motorId(), 0, 0, 0, 0, 0, "", "", 0, 0, 0, 0, 0, 0,
                 0, s.keyDebounce(), s.motorType(), s.processorId(),
                 sleepLockSupported && s.sleepLock() == 0 ? 0 : 1,
-                0, s.controls, 0, s.health, 0, 0, 0, "", sleepLockSupported ? s.sleepLock() : -1
+                0, s.controls, 0, s.health, 0, 0, 0, "", sleepLockSupported ? s.sleepLock() : -1,
+                0, 0, s.adcLow, s.adcHigh, s.adcCalibrated ? 1 : 0
         };
         if (values.length != FIELDS) throw new IllegalStateException("Incorrect TreadData field count");
         System.arraycopy(values, 0, result.fields, 1, FIELDS);

@@ -1,10 +1,22 @@
 <resources>
     <string name="title">AfferFree</string>
     <string name="aurora">Tread+ · Aurora</string>
-    <string name="aurora_title">DIAGNOSTICS ONLY</string>
+    <string name="diagnostic_title">DIAGNOSTICS ONLY</string>
+    <string name="caesar">Row · Caesar</string>
+    <string name="phoenix">Phoenix</string>
+    <string name="v3">V3 controller</string>
+    <string name="unsupported">Unverified controller</string>
+    <string name="flatiron">FlatIron · USB 317E:A00B</string>
+    <string name="flatiron_details">Brake position %1$d · System state %2$d</string>
+    <string name="reader_title">READ ONLY</string>
+    <string name="reader_hint">This controller supports readings only. Use the controls on the equipment.</string>
+    <string name="diagnostic_status">Live readings and controls are unavailable for this controller.</string>
+    <string name="diagnostic_hint">Leave USB permissions unchanged and Peloton services running. Reopen this screen to refresh the report.</string>
+    <string name="check_callback">Check stock callback</string>
+    <string name="checking_callback">Waiting for one stock callback…</string>
     <string name="aurora_status">AfferFree has no verified Aurora reader yet. Live readings and controls are unavailable.</string>
     <string name="aurora_hint">Leave the belt stopped, USB permissions unchanged and Peloton services running. Reopen this screen to refresh the report.</string>
-    <string name="aurora_details">AfferFree %1$s · %2$s · API %3$d\nAffernet %4$s\nIAuroraInterface · %5$s\nITreadInterface · %6$s\nMetricsService %7$s · %8$s\nUSB access for AfferFree\n%9$s</string>
+    <string name="controller_details">AfferFree %1$s · %2$s · API %3$d\nAffernet %4$s\n%5$s\nMetricsService %6$s · %7$s\nUSB access for AfferFree\n%8$s</string>
     <string name="checking">Checking installed services…</string>
     <string name="not_visible">not visible</string>
     <string name="accessible">accessible</string>

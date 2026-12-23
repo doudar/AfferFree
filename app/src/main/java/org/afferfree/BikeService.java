@@ -26,6 +26,7 @@ import org.afferfree.protocol.BikeSession;
 import org.afferfree.protocol.BikeStatus;
 import org.afferfree.protocol.Control;
 import org.afferfree.protocol.Diagnostics;
+import org.afferfree.protocol.FlatironSession;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.Titan;
 import org.afferfree.protocol.TreadSession;
@@ -44,7 +45,10 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     private static final String PLATFORM = "peloton_platform";
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean platformChanged;
-    private boolean observingPlatform;
+    private boolean observingPlatform, platformDiagnostics;
+    private volatile boolean readOnlyTread;
+    private volatile FlatironSession flatiron;
+    private volatile FlatironSession.Status flatData;
     private final ContentObserver platformObserver = new ContentObserver(main) {
         @Override public void onChange(boolean selfChange) { platformChanged = true; }
     };
@@ -118,7 +122,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     private void foreground(boolean connected) {
         if (stopped || !started) return;
-        String text = connected || internalBike() || machine == Machine.AURORA ? message : getString(R.string.waiting);
+        String text = connected || internalBike() || machine.diagnosticsOnly() ? message : getString(R.string.waiting);
         if (online == connected && text.equals(notificationText)) return;
         notificationText = text;
         online = connected;
@@ -155,24 +159,17 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     }
 
     /** Runs on the serial owner before USB selection, including after a grant or a platform change. */
-    boolean selectAurora(String name) {
-        if (!Machine.isAurora(name)) {
-            if (machine == Machine.AURORA) {
-                machine = Machine.NONE;
-                message = getString(R.string.waiting);
-                main.post(() -> foreground(false));
-            }
-            return false;
-        }
-        if (machine != Machine.AURORA) {
+    boolean selectDiagnostics(Machine selected) {
+        if (!selected.diagnosticsOnly()) return false;
+        if (machine != selected) {
             releaseStock();
             disconnect();
             sensorMode = Support.NONE;
             tryMetrics = false;
             requestedId = -1;
             retryMs = 1000;
-            message = "Tread+ detected · Waiting for verified readings";
-            machine = Machine.AURORA;
+            message = selected.label + " detected · Waiting for verified readings";
+            machine = selected;
             main.post(() -> foreground(false));
         }
         return true;
@@ -183,16 +180,23 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         int delay = 1000;
         boolean awaitingSensor = false;
         try {
-            boolean discovering = session == null && serialBike == null && serialTread == null
-                    && sensorData == null && metrics == null;
-            String name = null;
-            if (platformChanged || (discovering && (machine != Machine.AURORA || !observingPlatform))) {
+            if (platformChanged) {
                 platformChanged = false;
-                name = Settings.Global.getString(getContentResolver(), PLATFORM);
-                if (selectAurora(name)) return;
+                platformDiagnostics = false;
+                releaseStock();
+                disconnect();
+                sensorMode = Support.NONE;
+                tryMetrics = false;
             }
-            if (machine == Machine.AURORA) return;
-            if (session == null && serialBike == null && serialTread == null) {
+            if (platformDiagnostics && observingPlatform) return;
+            if (session == null && serialBike == null && serialTread == null && flatiron == null) {
+                boolean discovering = sensorData == null && metrics == null;
+                String name = null;
+                if (discovering) {
+                    name = Settings.Global.getString(getContentResolver(), PLATFORM);
+                    platformDiagnostics = selectDiagnostics(Machine.platform(name));
+                    if (platformDiagnostics) return;
+                }
                 UsbDevice device = manager == null ? null : UsbPort.find(manager);
                 if (device != null) {
                     // A newly selected adapter takes priority over all tablet readers.
@@ -229,6 +233,15 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 usbApi.plus(status, received);
                 binder.publish(status);
                 delay = Titan.INTERVAL_MS;
+            } else if (flatiron != null) {
+                FlatironSession.Status status = flatiron.poll();
+                if (stopped) return;
+                flatData = status;
+                connected();
+                api.flatiron(status, received);
+                usbApi.flatiron(status, received);
+                binder.publish(status);
+                delay = FlatironSession.INTERVAL_MS;
             } else if (metrics != null) {
                 // Wait for an actual callback, waking at least once a second to check USB.
                 MetricsLink.Sample sample = metrics.next();
@@ -270,7 +283,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             // Space out attempts to claim a busy USB interface or serial service.
             tryMetrics = internalBike() && metrics == null && !retryWithoutStock
                     && (stock == null || !stock.awaitingRetry());
-            if (machine == Machine.PLUS || internalBike()) {
+            if (machine == Machine.PLUS || machine == Machine.FLATIRON || internalBike()) {
                 delay = retryMs;
                 retryMs = Math.min(8000, retryMs * 2);
             }
@@ -288,7 +301,20 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         tryMetrics = false;
         Machine usb = device != null ? Machine.usb(device.getVendorId(), device.getProductId())
                 : manager != null ? Machine.NONE : null;
-        sensorMode = SensorDataLink.select(Build.MODEL, usb, () -> name);
+        Machine expected = Machine.platform(name);
+        if (usb != null && selectDiagnostics(usb)) return false;
+        // A generic FTDI grant is not proof of the V1 protocol. Require the matching product.
+        if (device != null && expected != Machine.NONE && expected != usb) {
+            selectDiagnostics(Machine.UNSUPPORTED);
+            return false;
+        }
+        if (machine.diagnosticsOnly()) {
+            machine = Machine.NONE;
+            message = getString(R.string.waiting);
+            main.post(() -> foreground(false));
+        }
+        sensorMode = expected == Machine.NONE || expected == Machine.BIKE
+                ? SensorDataLink.select(Build.MODEL, usb, () -> name) : Support.NONE;
         if (sensorMode != Support.ORIGINAL) releaseStock();
         if (internalBike()) {
             machine = sensorMode == Support.ORIGINAL ? Machine.BIKE : Machine.NONE;
@@ -324,11 +350,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         if (device == null) {
             trace.stage("no-device");
             retryMs = 1000;
-            machine = Machine.NONE;
+            machine = expected == Machine.FLATIRON ? Machine.FLATIRON : Machine.NONE;
             requestedId = -1;
-            message = getString(R.string.waiting);
+            message = machine == Machine.FLATIRON ? "Waiting for FlatIron USB" : getString(R.string.waiting);
             return false;
         }
+        readOnlyTread = usb == Machine.TREAD && (device.getProductId() != Prism.PRODUCT
+                || (expected == Machine.TREAD && !"prism".equalsIgnoreCase(name.trim())));
         machine = usb;
         if (!manager.hasPermission(device)) {
             trace.stage("permission-required");
@@ -346,9 +374,10 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         message = "Connecting to " + machine.label + " over USB";
         UsbPort port = UsbPort.open(manager, device, trace);
         switch (machine) {
+            case FLATIRON -> flatiron = new FlatironSession(port);
             case BIKE -> serialBike = new V1Session(port);
             case TREAD -> {
-                serialTread = new TreadSession(port);
+                serialTread = new TreadSession(port, device.getProductId());
                 trace.stage("identify");
                 prism = serialTread.connect();
                 trace.event("platform accepted");
@@ -402,6 +431,8 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     }
     private String usbMessage() { return internalBike() ? getString(R.string.waiting) : message; }
     V1Status bike() { return fresh() ? bikeData : null; }
+    @Override public FlatironSession.Status flatiron() { return fresh() ? flatData : null; }
+    boolean readOnlyTread() { return readOnlyTread; }
     @Override public TreadParcel tread() { return fresh() ? treadData : null; }
     @Override public BikeStatus snapshot() { return fresh() ? last : null; }
     @Override public Titan platform() { return platform; }
@@ -419,11 +450,19 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public boolean supports(int feature) {
         Prism active = prism;
+        if (feature < 0 || feature > Prism.ADC_CALIBRATION) return false;
+        // The stock check uses ro.boot.product.hardware.sku, exposed publicly from API 31.
+        if (feature == Prism.DUAL_KNOB && (Build.VERSION.SDK_INT < 31 || !"PLTN-RTR01".equals(Build.ODM_SKU))) {
+            return false;
+        }
+        TreadSession direct = serialTread;
+        if (feature == Prism.ADC_CALIBRATION && (direct == null || !direct.isVariant())) return false;
         return active != null && active.supports(feature);
     }
 
     @Override public void adjust(Prism.Control command, int tenths) {
         TreadSession direct = serialTread;
+        if (readOnlyTread) throw new IllegalStateException("Prism variant is read-only");
         if (stopped || machine != Machine.TREAD || direct == null) {
             throw new IllegalStateException("Tread offline");
         }
@@ -471,12 +510,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         api.offline();
         usbApi.offline();
         if (!stopped) {
-            if (last != null) binder.offline();
+            if (last != null || flatData != null) binder.offline();
             if (bikeData != null) original.error(100);
             if (treadData != null) treadmill.error(22);
             main.post(() -> foreground(false));
         }
         last = null;
+        flatData = null;
         bikeData = null;
         treadData = null;
     }
@@ -490,11 +530,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         BikeSession titan = session;
         V1Session bike = serialBike;
         TreadSession tread = serialTread;
+        FlatironSession flat = flatiron;
         SensorDataLink sensor = sensorData;
         MetricsLink workout = metrics;
         session = null;
         serialBike = null;
         serialTread = null;
+        flatiron = null;
         sensorData = null;
         metrics = null;
         if (sensorMode == Support.PROBE) machine = Machine.NONE;
@@ -507,6 +549,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             if (titan != null) titan.close();
             if (bike != null) bike.close();
             if (tread != null) tread.close();
+            if (flat != null) flat.close();
         } catch (IOException ignored) {
             // The single active transport may already be detached.
         }

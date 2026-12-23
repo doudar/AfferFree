@@ -33,7 +33,7 @@ final class UsbTrace {
         streaming = false;
         details = 16; // Bound first-frame detail even for a device returning repeated empty packets.
         event(machine.label + " vid=" + hex(vendor) + " pid=" + hex(product)
-                + " permission=true transport=" + (machine == Machine.BIKE ? "FTDI" : "CDC-ACM"));
+                + " permission=true transport=" + (machine.ftdi() ? "FTDI" : "CDC-ACM"));
     }
 
     synchronized void openingSensorData() {
