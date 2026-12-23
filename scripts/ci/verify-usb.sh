@@ -6,8 +6,8 @@ aapt="${ANDROID_HOME:?Missing ANDROID_HOME}/build-tools/36.0.0/aapt"
 manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
 
 # The original Bike can hold a passive binding. Never register a stock component.
-if grep -Eq '\.AffernetService"' <<<"$manifest"; then
-    echo 'Unexpected stock component in the manifest' >&2
+if grep -Eq '\.(AffernetService|IAuroraInterface)"' <<<"$manifest"; then
+    echo 'Unexpected stock component or Aurora action in the manifest' >&2
     exit 1
 fi
 if ! grep -Fq '"com.onepeloton.affernetservice"' <<<"$manifest" ||
@@ -26,12 +26,12 @@ if ! grep -Fq '"org.afferfree.client.EQUIPMENT"' <<<"$manifest" ||
 fi
 
 # DEX strings have a length prefix, sometimes a printable byte. Allow just
-# the stock package, component, six Binder descriptors and the exact Android
+# the stock package, component, six Binder descriptors, the Aurora query action and the exact Android
 # setting used to distinguish shared G700 tablets. Its length byte is nonprintable.
 unexpected=$(unzip -p "$apk" 'classes*.dex' | tr -cs '[:print:]' '\n' |
     awk 'tolower($0) ~ /affernet|peloton_platform|stocklink/ &&
          $0 != "peloton_platform" &&
-         !/^.?com\.onepeloton\.affernetservice(\.AffernetService|\.I(Bike|V1|Tread)(Interface|Callback))?$/')
+         !/^.?com\.onepeloton\.affernetservice(\.AffernetService|\.IAuroraInterface|\.I(Bike|V1|Tread)(Interface|Callback))?$/')
 if [[ -n "$unexpected" ]]; then
     printf 'Unexpected Affernet reference in service code\n%s\n' "$unexpected" >&2
     exit 1

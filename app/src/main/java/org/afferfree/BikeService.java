@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
@@ -40,7 +41,13 @@ import java.util.concurrent.TimeUnit;
 /** One equipment connection shared by all Binder clients and the dashboard. */
 public final class BikeService extends Service implements BikeBinder.Controller, TreadBinder.Controller {
     private static final String CHANNEL = "bike";
+    private static final String PLATFORM = "peloton_platform";
     private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile boolean platformChanged;
+    private boolean observingPlatform;
+    private final ContentObserver platformObserver = new ContentObserver(main) {
+        @Override public void onChange(boolean selfChange) { platformChanged = true; }
+    };
     private final UsbTrace trace = new UsbTrace();
     private final Runnable reportUsb = new Runnable() {
         @Override public void run() {
@@ -86,6 +93,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     @Override public void onCreate() {
         super.onCreate();
         manager = getSystemService(UsbManager.class);
+        try {
+            getContentResolver().registerContentObserver(Settings.Global.getUriFor(PLATFORM), false, platformObserver);
+            observingPlatform = true;
+        } catch (SecurityException ignored) {
+            // Recheck at discovery and reconnect on firmware that restricts observers.
+        }
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Equipment connection", NotificationManager.IMPORTANCE_LOW));
         if (BuildConfig.DEBUG) {
@@ -105,7 +118,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     private void foreground(boolean connected) {
         if (stopped || !started) return;
-        String text = connected || internalBike() ? message : getString(R.string.waiting);
+        String text = connected || internalBike() || machine == Machine.AURORA ? message : getString(R.string.waiting);
         if (online == connected && text.equals(notificationText)) return;
         notificationText = text;
         online = connected;
@@ -141,22 +154,58 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         return null;
     }
 
+    /** Runs on the serial owner before USB selection, including after a grant or a platform change. */
+    boolean selectAurora(String name) {
+        if (!Machine.isAurora(name)) {
+            if (machine == Machine.AURORA) {
+                machine = Machine.NONE;
+                message = getString(R.string.waiting);
+                main.post(() -> foreground(false));
+            }
+            return false;
+        }
+        if (machine != Machine.AURORA) {
+            releaseStock();
+            disconnect();
+            sensorMode = Support.NONE;
+            tryMetrics = false;
+            requestedId = -1;
+            retryMs = 1000;
+            message = "Tread+ detected · Waiting for verified readings";
+            machine = Machine.AURORA;
+            main.post(() -> foreground(false));
+        }
+        return true;
+    }
+
     private void tick() {
         if (stopped) return;
         int delay = 1000;
         boolean awaitingSensor = false;
         try {
+            boolean discovering = session == null && serialBike == null && serialTread == null
+                    && sensorData == null && metrics == null;
+            String name = null;
+            if (platformChanged || (discovering && (machine != Machine.AURORA || !observingPlatform))) {
+                platformChanged = false;
+                name = Settings.Global.getString(getContentResolver(), PLATFORM);
+                if (selectAurora(name)) return;
+            }
+            if (machine == Machine.AURORA) return;
             if (session == null && serialBike == null && serialTread == null) {
                 UsbDevice device = manager == null ? null : UsbPort.find(manager);
                 if (device != null) {
                     // A newly selected adapter takes priority over all tablet readers.
                     releaseStock();
-                    if (sensorData != null || metrics != null) disconnect();
+                    if (!discovering) {
+                        disconnect();
+                        return; // Read the platform again before a newly granted adapter can open.
+                    }
                 }
                 if (sensorData == null && metrics == null) {
                     // A failed reconnect after a missed round also leaves us without readings.
                     awaitingSensor = stock != null;
-                    if (!open(device)) return;
+                    if (!open(device, name)) return;
                 }
             }
             if (stopped) return;
@@ -233,14 +282,13 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         }
     }
 
-    private boolean open(UsbDevice device) throws IOException {
+    private boolean open(UsbDevice device, String name) throws IOException {
         trace.stage("discovery");
         boolean fallback = tryMetrics;
         tryMetrics = false;
         Machine usb = device != null ? Machine.usb(device.getVendorId(), device.getProductId())
                 : manager != null ? Machine.NONE : null;
-        sensorMode = SensorDataLink.select(Build.MODEL, usb,
-                () -> Settings.Global.getString(getContentResolver(), "peloton_platform"));
+        sensorMode = SensorDataLink.select(Build.MODEL, usb, () -> name);
         if (sensorMode != Support.ORIGINAL) releaseStock();
         if (internalBike()) {
             machine = sensorMode == Support.ORIGINAL ? Machine.BIKE : Machine.NONE;
@@ -466,6 +514,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public void onDestroy() {
         stopped = true;
+        if (observingPlatform) getContentResolver().unregisterContentObserver(platformObserver);
         PassiveBikeBinding passive = stock;
         if (passive != null) passive.cancel();
         SensorDataLink sensor = sensorData;

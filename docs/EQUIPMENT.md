@@ -66,6 +66,14 @@ AfferFree releases the serial connection and passive binding before subscribing 
 
 The dashboard labels this source **MetricsService**. If the service sends nothing, try opening a Peloton ride. AfferFree allows five seconds for a first complete sample and six seconds between samples. If that window expires, it detaches the listener and retries from SensorData with the normal backoff. A selected USB controller takes priority at the next device check.
 
+## Tread+ (Aurora)
+
+On Android, the service checks `Settings.Global["peloton_platform"]` before selecting a USB controller, including after boot, a grant or a reconnect. An explicit `aurora` or `aurora-` variant takes precedence over a shared G700 tablet and any USB grant. The FTDI IDs `0403:6001` and `0403:6015` alone cannot identify a Tread+. If the platform changes to Aurora, the service releases its previous reader.
+
+With the belt stopped, open AfferFree and photograph the dashboard. The snapshot shows the tablet, app and service versions, whether Android can resolve the stock `IAuroraInterface` and `ITreadInterface` actions, MetricsService access, and USB IDs with **AfferFree’s own grants**. Reopen the dashboard to refresh it. Service visibility alone cannot verify telemetry.
+
+Both the equipment and USB client bindings return no sample and explain the wait through `getConnectionError()`. AfferFree opens no controller, requests no USB permission, and leaves Peloton services running. The Prism protocol below applies only to the standard Tread.
+
 ## Tread
 
 This implementation targets **Prism**, USB `317e:a004` at 115,200 baud. Tread+ (Aurora) has a different protocol.

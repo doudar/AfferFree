@@ -199,7 +199,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
         boolean tread = machine == Machine.TREAD;
         boolean controls = machine == Machine.PLUS || tread;
         if (controls && (selected.tread != null) != tread) select(tread ? Action.GRADE : Action.RESISTANCE);
-        readings.setVisibility(machine == Machine.NONE ? View.GONE : View.VISIBLE);
+        readings.setVisibility(machine == Machine.NONE || machine == Machine.AURORA ? View.GONE : View.VISIBLE);
         metricsTitle.setVisibility(readings.getVisibility());
         firstLabel.setText(tread ? R.string.speed_label : R.string.power);
         secondLabel.setText(tread ? R.string.grade_label : R.string.rpm);
@@ -213,16 +213,19 @@ public final class Dashboard extends Activity implements ServiceConnection {
                 default -> R.string.bike_usb;
             };
             case TREAD -> R.string.tread_usb;
+            case AURORA -> R.string.aurora;
         });
         actionTitle.setText(switch (machine) {
             case NONE -> R.string.connection_title;
             case PLUS -> R.string.control;
             case BIKE -> R.string.manual_title;
             case TREAD -> R.string.tread_control;
+            case AURORA -> R.string.aurora_title;
         });
         actions.setVisibility(controls ? View.VISIBLE : View.GONE);
         actionHint.setVisibility(controls ? View.GONE : View.VISIBLE);
-        actionHint.setText(machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
+        actionHint.setText(machine == Machine.AURORA ? R.string.aurora_hint
+                : machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
     }
 
     private static String decimal(int tenths) {
@@ -243,6 +246,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     }
 
     private void render(Machine machine, String message, BikeStatus s, V1Status v, TreadParcel t) {
+        if (machine == Machine.AURORA && displayed == machine) return;
         String source = machine == Machine.BIKE && bike != null ? bike.bikeSource() : AfferFree.USB;
         configure(machine, source);
         boolean live = s != null || t != null || v != null;
@@ -250,6 +254,17 @@ public final class Dashboard extends Activity implements ServiceConnection {
         send.setAlpha(send.isEnabled() ? 1f : 0.45f);
         state.setText(message);
         state.setTextColor(live ? 0xffc2f861 : 0xffffd08c);
+        if (machine == Machine.AURORA) {
+            hint.setText(R.string.aurora_status);
+            details.setText(R.string.checking);
+            writes.execute(() -> {
+                String report = AuroraDiagnostics.snapshot(getApplicationContext());
+                ui.post(() -> {
+                    if (!isDestroyed() && displayed == Machine.AURORA) details.setText(report);
+                });
+            });
+            return;
+        }
         hint.setText(AfferFree.METRICS_SERVICE.equals(source) ? getString(R.string.metrics_hint)
                 : AfferFree.SENSOR_DATA.equals(source) ? getString(R.string.sensor_hint)
                 : !live ? getString(R.string.connection)

@@ -3,12 +3,18 @@ package org.afferfree;
 import org.afferfree.protocol.Prism;
 import org.afferfree.protocol.Titan;
 
-/** USB selects the controller. Original Bike tablets can also use their built-in sensors. */
+/** Aurora is a platform identity only. It has no supported USB transport. */
 enum Machine {
-    NONE("equipment"), BIKE("Bike"), PLUS("Bike+"), TREAD("Tread");
+    NONE("equipment"), BIKE("Bike"), PLUS("Bike+"), TREAD("Tread"), AURORA("Tread+");
 
     final String label;
     Machine(String label) { this.label = label; }
+
+    static boolean isAurora(String platform) {
+        if (platform == null) return false;
+        String value = platform.trim().toLowerCase(java.util.Locale.ROOT);
+        return value.equals("aurora") || value.startsWith("aurora-");
+    }
 
     static Machine usb(int vendor, int product) {
         if (vendor == Titan.VENDOR && product == Titan.PRODUCT) return PLUS;

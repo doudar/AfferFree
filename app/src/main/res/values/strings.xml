@@ -1,5 +1,18 @@
 <resources>
     <string name="title">AfferFree</string>
+    <string name="aurora">Tread+ · Aurora</string>
+    <string name="aurora_title">DIAGNOSTICS ONLY</string>
+    <string name="aurora_status">AfferFree has no verified Aurora reader yet. Live readings and controls are unavailable.</string>
+    <string name="aurora_hint">Leave the belt stopped, USB permissions unchanged and Peloton services running. Reopen this screen to refresh the report.</string>
+    <string name="aurora_details">AfferFree %1$s · %2$s · API %3$d\nAffernet %4$s\nIAuroraInterface · %5$s\nITreadInterface · %6$s\nMetricsService %7$s · %8$s\nUSB access for AfferFree\n%9$s</string>
+    <string name="checking">Checking installed services…</string>
+    <string name="not_visible">not visible</string>
+    <string name="accessible">accessible</string>
+    <string name="blocked">blocked</string>
+    <string name="unavailable">unavailable</string>
+    <string name="granted">granted</string>
+    <string name="no_grant">no grant</string>
+    <string name="no_devices">No devices visible</string>
     <string name="waiting">No USB controller connected</string>
     <string name="connection">AfferFree checks for a Bike, Bike+ or Tread USB controller in the background.</string>
     <string name="metrics">LIVE METRICS</string>

@@ -9,10 +9,13 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. 
 | Original Bike (V1) | Cadence, watts, resistance, sensor ADC when available | Manual resistance knob | Dedicated FTDI USB serial, built-in SensorData or read-only MetricsService on supported tablets |
 | Bike+ (Titan) | Cadence, watts, resistance, targets, motor position | Resistance, target power, position, homing and calibration | USB `317e:a005` |
 | Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Speed and incline targets, belt stop | USB `317e:a004` |
+| Tread+ (Aurora) | [Diagnostics only](docs/EQUIPMENT.md#tread-aurora) | None | Platform, service visibility and local USB grants |
 
 **Hardware status** — Experimental. A separate Android app received [live SensorData readings on a stationary original Bike](docs/EQUIPMENT.md#hardware-verification). A [Bike+ tester](https://github.com/doudar/AfferFree/issues/1) reported working USB telemetry. Original Bike readings under load, the FTDI adapter and physical Tread operation still need verification. Tread+ (Aurora) uses a different controller.
 
 ## Install and start
+
+**Tread+ owners** can open the dashboard with the belt stopped. AfferFree shows the services and USB devices it can see. Leave USB permissions and Peloton services unchanged. This check works without granting an FTDI adapter to AfferFree.
 
 Download the service APK and the client AAR from the same [GitHub release](https://github.com/doudar/AfferFree/releases) or [CI build](https://github.com/doudar/AfferFree/actions/workflows/build-release.yml). A build labeled `test-key` uses a temporary signing certificate. An installed APK with a different signature must be uninstalled before installing that build.
 
