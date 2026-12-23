@@ -51,6 +51,14 @@ Treat the Base64 string like the keystore itself. With [GitHub CLI](https://cli.
 [Convert]::ToBase64String([IO.File]::ReadAllBytes($ks)) | gh secret set AFFERFREE_KEYSTORE_BASE64 --repo doudar/AfferFree
 ```
 
+Alternatively, on a trusted PC with clipboard sync disabled, run the following in the same PowerShell session.
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($ks)) | Set-Clipboard
+```
+
+Choose **New repository secret**, name it `AFFERFREE_KEYSTORE_BASE64`, paste into **Secret** and select **Add secret**. Clear the clipboard immediately and remove the entry from clipboard history if enabled.
+
 When switching from an earlier test-key or debug APK, uninstall `org.afferfree` once before installing the project-signed APK. This clears its app data. Future releases signed with the same project key can update in place.
 
 ## Verification and downloads
