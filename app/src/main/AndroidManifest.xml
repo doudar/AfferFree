@@ -35,8 +35,9 @@
             android:foregroundServiceType="connectedDevice|specialUse"
             android:permission="org.afferfree.permission.BIKE">
             <meta-data android:name="org.afferfree.MANAGES_AFFERNET" android:value="true" />
+            <meta-data android:name="org.afferfree.AURORA_TELEMETRY" android:value="true" />
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Read original Bike sensors through SensorData or MetricsService and maintain access while waiting for equipment." />
+                android:value="Read original Bike sensors, listen to stock Tread+ telemetry and maintain access while waiting for equipment." />
             <intent-filter>
                 <action android:name="org.afferfree.client.EQUIPMENT" />
                 <action android:name="org.afferfree.client.USB" />

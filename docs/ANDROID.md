@@ -4,7 +4,7 @@ For new integrations use the [AfferFree client AAR](CLIENT.md). It handles subsc
 
 AfferFree implements these interfaces locally on `org.afferfree`. On original Bike tablets, [SensorData](EQUIPMENT.md#built-in-serial-port) supplies the internal serial readings. A separate passive binding uses the V1 action and the explicit stock Affernet component to limit repeated serial probes. AfferFree never calls that Binder or forwards commands to it.
 
-The equipment client uses the package-scoped `org.afferfree.client.EQUIPMENT` action for USB, SensorData and [MetricsService](EQUIPMENT.md#workout-metrics-fallback). `org.afferfree.client.USB` and the earlier `org.afferfree.client.IAfferFree` action have separate USB-only subscriptions and snapshots. To enforce USB-only selection across versions, use `AfferFree.usbIntent()`. Both named client helpers reject v0.2.0.
+The equipment client uses the package-scoped `org.afferfree.client.EQUIPMENT` action for USB, SensorData, [MetricsService](EQUIPMENT.md#workout-metrics-fallback) and read-only [Tread+](EQUIPMENT.md#tread-aurora) readings. `org.afferfree.client.USB` and the earlier `org.afferfree.client.IAfferFree` action have separate USB-only subscriptions and snapshots. To enforce USB-only selection across versions, use `AfferFree.usbIntent()`. Both named client helpers reject v0.2.0.
 
 ## Bind a client
 
@@ -130,7 +130,7 @@ The compatibility API omits simulated modes, destructive provisioning, firmware 
 
 ## Startup
 
-The non-exported receiver handles locked boot, completed boot and package replacement. Repeated starts reuse the polling loop. Binding to either tablet reader waits for user unlock. Android 14 and newer use the special-use foreground service type while waiting for equipment or reading SensorData or MetricsService. A live USB connection switches to connected-device mode. No network permission is needed. See [Android foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types) and [background start conditions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start).
+The non-exported receiver handles locked boot, completed boot and package replacement. Repeated starts reuse the polling loop. The internal Bike and stock Tread+ readers wait for user unlock. Android 14 and newer use the special-use foreground service type while waiting for equipment or reading SensorData, MetricsService or Tread+. A live USB connection switches to connected-device mode. No network permission is needed. See [Android foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types) and [background start conditions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start).
 
 The service asks for USB access after the user unlocks the host. If permission is denied, reconnect the controller and grant access. Local USB policy, competing owners and OEM boot restrictions can prevent operation. The service starts independently of the USB grant.
 
@@ -155,7 +155,7 @@ adb -s $serial shell dumpsys activity services org.afferfree
 
 Wait for the boot property to reach 1 before checking the service. An Android 16 emulator showed a single BikeService with `isForeground=true`, `startRequested=true` and start reason `LOCKED_BOOT_COMPLETED`. The dashboard was closed before reboot.
 
-The cross-app test binds to the real exported service from a separate process and UID on an emulator with no controller attached. It verifies the USB connection error. It then uses simulated controllers to verify subscriptions, all three sources and commands. `DirectUsbTest` checks incoming Binder compatibility, service metadata and offline command rejection. `SensorDataTest` exercises Messenger requests, malformed and late replies, timeouts and service loss. `MetricsLinkTest` covers the read-only callback protocol, invalid samples, loss of readings and listener cleanup. `PassiveBikeBindingTest` checks the stock component, dropped readings, release order and denied access with a fake Android context. These tests send no motor commands to equipment.
+The cross-app test binds to the real exported service from a separate process and UID on an emulator with no controller attached. It verifies the USB connection error. It then uses simulated controllers to verify subscriptions and commands. `AuroraReaderTest` checks sustained callbacks, clock progression, invalid samples and teardown. `AuroraTest` verifies that Tread+ readings reach only equipment clients. `DirectUsbTest` checks incoming Binder compatibility, service metadata and offline command rejection. `SensorDataTest` exercises Messenger requests, malformed and late replies, timeouts and service loss. `MetricsLinkTest` covers the read-only callback protocol, invalid samples, loss of readings and listener cleanup. `PassiveBikeBindingTest` checks the stock component, dropped readings, release order and denied access with a fake Android context. These tests send no motor commands to equipment.
 
 ### Original Bike hardware check
 

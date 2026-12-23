@@ -1,6 +1,6 @@
 # AfferFree
 
-AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. It starts on boot and shares live metrics and supported motor commands with other Android apps over Binder. It works offline.
+AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+, Tread and Tread+. It starts on boot and shares live metrics and supported motor commands with other Android apps over Binder. It works offline.
 
 **Original Bike** first tries SensorData for the tablet’s built-in serial port. On supported tablets with Affernet, AfferFree holds a [passive binding](docs/EQUIPMENT.md#built-in-serial-port) during serial reads. If SensorData cannot supply readings, AfferFree can listen to Peloton’s [MetricsService](docs/EQUIPMENT.md#workout-metrics-fallback) for cadence, power and manual resistance.
 
@@ -11,14 +11,14 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+ and Tread. 
 | Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Guarded speed and incline targets on 2.50 and 2.74, belt stop | USB `317e:a004` |
 | Tread (Prism L/B) | Experimental speed, incline and safety telemetry | None | USB `317e:a00e` or `317e:a00f` |
 | FlatIron | Experimental cadence, watts, estimated resistance, brake position and state | None | FTDI USB `317e:a00b` |
-| Tread+ (Aurora) | [Diagnostics only](docs/EQUIPMENT.md#tread-aurora) | None | Platform or Aurora Refresh `317e:a008` |
+| Tread+ (Aurora) | [Experimental speed, grade and targets](docs/EQUIPMENT.md#tread-aurora) | None | Read-only stock service on confirmed Aurora |
 | Row (Caesar), Phoenix | [Diagnostics only](docs/EQUIPMENT.md#stock-callback-checks) | None | Platform, `317e:a006` or `317e:a00d` |
 
 **Hardware status** — Experimental. A separate Android app received [live SensorData readings on a stationary original Bike](docs/EQUIPMENT.md#hardware-verification). A [Bike+ tester](https://github.com/doudar/AfferFree/issues/1) reported working USB telemetry. Original Bike readings under load, the FTDI adapter and physical Tread operation still need verification. Tread+ (Aurora) uses a different controller.
 
 ## Install and start
 
-**Tread+ owners** can open the dashboard with the belt stopped. AfferFree shows the services and USB devices it can see. Leave USB permissions and Peloton services unchanged. Tap **Check stock callback** to check for one reading on a recognized stock service. No FTDI grant is needed. Row and Phoenix owners can use the same check while the equipment is idle.
+**Tread+ owners** can open the dashboard with the belt stopped. Leave Affernet running and USB permissions unchanged. The dashboard shows fresh readings when available. Speed in mph is provisional. Compare the units with the console. If the reader stays offline, tap **Check stock callback** and photograph the report. No callback while idle is inconclusive. Row and Phoenix owners can also check one callback while the equipment is idle.
 
 Download the service APK and the client AAR from the same [GitHub release](https://github.com/doudar/AfferFree/releases) or [CI build](https://github.com/doudar/AfferFree/actions/workflows/build-release.yml). A build labeled `test-key` uses a temporary signing certificate. An installed APK with a different signature must be uninstalled before installing that build.
 
@@ -48,9 +48,9 @@ The [client library](client) provides one binding for all three machines. Copy `
 context.bindService(AfferFree.intent(), connection, Context.BIND_AUTO_CREATE)
 ```
 
-Use `IAfferFree.Stub.asInterface(binder)` in `onServiceConnected`. Subscribe to updates, read a snapshot or send a command from a worker thread. A successful binding connects you to the Android service. Check `api.latest` for a live reading. When it is null, `api.connectionError` explains why. Use `AfferFree.isFresh(sample)` to expire cached readings after 500 ms for USB, 1 second for SensorData or 2.5 seconds for MetricsService. Commands are never replayed on reconnect.
+Use `IAfferFree.Stub.asInterface(binder)` in `onServiceConnected`. Subscribe to updates, read a snapshot or send a command from a worker thread. A successful binding connects you to the Android service. Check `api.latest` for a live reading. When it is null, `api.connectionError` explains why. Use `AfferFree.isFresh(sample)` to expire cached readings after 500 ms for USB, 1 second for SensorData or 2.5 seconds for MetricsService or Tread+. Commands are never replayed on reconnect.
 
-Use the matching APK and AAR from the same build to recognize all three sources. Existing 0.2.1 clients and new clients using `AfferFree.usbIntent()` receive USB readings only.
+Use the matching APK and AAR from the same build to recognize all supported sources. Existing 0.2.1 clients and new clients using `AfferFree.usbIntent()` receive USB readings only.
 
 - [Optional Grupetto fallback](docs/CLIENT.md#optional-grupetto-fallback) lets an app use Grupetto's live measurements when standalone AfferFree is unavailable.
 - [Client integration](docs/CLIENT.md) covers the complete subscription lifecycle, units, commands and error handling.

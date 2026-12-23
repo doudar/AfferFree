@@ -45,6 +45,7 @@ final class ServiceApi extends IAfferFree.Stub {
         Bundle sample = last;
         if (isFresh(sample)) return null;
         if (sample == null) return status.get();
+        if (AURORA_STOCK.equals(sample.getString(SOURCE))) return "Tread+ readings timed out";
         if (METRICS_SERVICE.equals(sample.getString(SOURCE))) return "MetricsService readings timed out";
         return SENSOR_DATA.equals(sample.getString(SOURCE)) ? "SensorData readings timed out" : "USB readings timed out";
     }
@@ -106,6 +107,13 @@ final class ServiceApi extends IAfferFree.Stub {
                 b.putFloat(POWER_TARGET_RESISTANCE, s.powerTargetResistance);
             }
         }
+        publish(b);
+    }
+
+    void aurora(AuroraReader.Sample sample) {
+        Bundle b = new Bundle();
+        sample.writeTo(b);
+        b.putLong(SEQUENCE, ++sequence);
         publish(b);
     }
 

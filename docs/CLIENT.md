@@ -6,7 +6,7 @@ Use the `client` Android library from a service, activity or another process. Th
 
 | Intent | Action | Readings |
 | --- | --- | --- |
-| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData or MetricsService |
+| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData or MetricsService, or read-only Tread+ telemetry |
 | `AfferFree.usbIntent()` | `org.afferfree.client.USB` | Direct USB only, compatible with 0.2.1 |
 
 Apps already compiled against 0.2.1 keep their USB-only binding. To use SensorData, rebuild with the newer AAR and use `AfferFree.intent()`. If your app requires direct USB, use `usbIntent()` when updating the library.
@@ -141,8 +141,12 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 
 | Constants | Bundle type | Meaning |
 | --- | --- | --- |
-| `MACHINE` | String | `BIKE`, `BIKE_PLUS`, `FLATIRON` or `TREAD` |
-| `SOURCE` | String | `AfferFree.USB` (`"usb"`), `AfferFree.SENSOR_DATA` (`"sensor_data"`) or `AfferFree.METRICS_SERVICE` (`"metrics_service"`). The last two are original Bike sources. |
+| `MACHINE` | String | `BIKE`, `BIKE_PLUS`, `FLATIRON`, `TREAD` or `TREAD_PLUS` |
+| `SOURCE` | String | `USB`, `SENSOR_DATA`, `METRICS_SERVICE` or `AURORA_STOCK` |
+| `STOCK_VERSION`, `SPEED_UNIT_RAW` | int | Tread+ service version code and unmodified unit field |
+| `CONTROLLER_TIME` | long | Tread+ source clock. Compare only within one connection. Use `RECEIVED_MS` for age |
+| `SPEED_RAW`, `GRADE_RAW`, `TARGET_SPEED_RAW`, `TARGET_GRADE_RAW` | int | Tread+ actual values and targets, in tenths |
+| `SPEED_UNIT_CONFIRMED` | boolean | False on Tread+. The speed fields in mph are provisional |
 | `RECEIVED_MS` | long | Android elapsed realtime in ms when the service completed the reading |
 | `SEQUENCE` | long | Increasing counter within the service lifetime |
 | `RPM`, `RESISTANCE` | int | Bike crank rpm and resistance 0–100. FlatIron resistance is estimated from brake position. |
@@ -163,9 +167,11 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 | `TREAD_LOG_AVAILABLE`, `TREAD_STOP_EVENT` | boolean | Log availability and stop event when reported |
 | `WATCHDOG_MAX_IDLE`, `WATCHDOG_RESETS` | int | Optional maximum idle interval in controller units and reset count |
 
-The SensorData reader collects four sequential measurements on the tested Bike, producing about two complete samples per second. `AfferFree.isFresh(sample)` checks the source and timestamp. The maximum age is 2,500 ms for MetricsService, 1,000 ms for SensorData and 500 ms for USB. Lost connections clear snapshots immediately.
+The SensorData reader collects four sequential measurements on the tested Bike, producing about two complete samples per second. `AfferFree.isFresh(sample)` checks the source and timestamp. The maximum age is 2,500 ms for MetricsService and Tread+, 1,000 ms for SensorData and 500 ms for USB. Lost connections clear snapshots immediately.
 
 Keep the same subscription when the service switches readers. Check `SOURCE` for each sample. MetricsService reports cadence, watts and manual resistance at about one update per second. It supplies no ADC, motor targets or calibration data. Use the matching client library so freshness checks allow for this interval.
+
+For [Tread+](EQUIPMENT.md#tread-aurora), check the equipment service metadata flag `org.afferfree.AURORA_TELEMETRY`. Subscribe to `AfferFree.intent()`. Expect `MACHINE=tread_plus` and `SOURCE=aurora_stock`. Keep current speed and grade separate from targets. The stock unit field can default to zero. Label speed as provisional and retain the raw unit code. No Tread+ command is supported, including stop. Use the console for all controls.
 
 ## Send motor commands with standalone AfferFree
 

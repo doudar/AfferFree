@@ -2,11 +2,14 @@ package org.afferfree;
 
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
+import android.os.SystemClock;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.afferfree.client.AfferFree;
 import org.afferfree.client.IAfferFree;
+import org.afferfree.client.IMetricsListener;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -41,6 +44,47 @@ public class AuroraTest {
                 assertThrows(IllegalStateException.class, () -> api.setResistance(10));
             }
             assertNull(service.onBind(new Intent(ControllerProbe.action(Machine.AURORA))));
+        } finally {
+            service.onDestroy();
+        }
+    }
+
+    @Test public void liveTreadPlusOnlyPublishesToEquipmentAndClearsOnControllerChange() throws Exception {
+        BikeService service = new BikeService();
+        try {
+            assertTrue(service.selectDiagnostics(Machine.AURORA));
+            IAfferFree equipment = IAfferFree.Stub.asInterface(service.onBind(AfferFree.intent()));
+            IAfferFree usb = IAfferFree.Stub.asInterface(service.onBind(AfferFree.usbIntent()));
+            int[] counts = new int[2];
+            IMetricsListener listener = new IMetricsListener.Stub() {
+                @Override public void onMetrics(Bundle sample) {
+                    assertEquals(++counts[0], sample.getLong(AfferFree.SEQUENCE));
+                    assertNotNull(AuroraReader.Sample.fromBundle(sample));
+                }
+                @Override public void onDisconnected() { counts[1]++; }
+            };
+            equipment.subscribe(listener);
+            for (int n = 1; n <= 10; n++) {
+                var frame = new ControllerCallback.Aurora(3004001, 79, n, 0, 125, 150, 60 + n, 35, 70, 50);
+                var sample = new AuroraReader.Sample(frame, SystemClock.elapsedRealtime());
+                service.publishAurora(sample);
+                assertEquals(sample, service.aurora());
+                assertEquals(sample, AuroraReader.Sample.fromBundle(equipment.getLatest()));
+                assertNull(service.tread());
+                assertNull(usb.getLatest());
+                assertNotNull(usb.getConnectionError());
+            }
+            assertThrows(IllegalStateException.class, () -> equipment.setSpeed(10));
+            assertThrows(IllegalStateException.class, () -> equipment.setIncline(10));
+            assertThrows(IllegalStateException.class, equipment::stopBelt);
+            assertThrows(IllegalStateException.class, () -> equipment.setResistance(20));
+            assertThrows(IllegalStateException.class, () -> equipment.setTargetPower(200));
+            assertThrows(IllegalStateException.class, () -> equipment.setMotorPosition(10));
+            assertTrue(service.selectDiagnostics(Machine.CAESAR));
+            assertNull(equipment.getLatest());
+            assertNull(service.aurora());
+            assertArrayEquals(new int[]{10, 1}, counts);
+            equipment.unsubscribe(listener);
         } finally {
             service.onDestroy();
         }

@@ -80,21 +80,25 @@ The CLI captures 13 decoded bytes per reply. Replay checks the CRC and estimates
 
 On Android, the service checks `Settings.Global["peloton_platform"]` before selecting a USB controller, including after boot, a grant or a reconnect. An explicit `aurora` or `aurora-` variant takes precedence over a shared G700 tablet and any USB grant. The FTDI IDs `0403:6001` and `0403:6015` alone cannot identify a Tread+. If the platform changes to Aurora, the service releases its previous reader. USB `317e:a008` identifies Aurora Refresh even when the platform setting is missing.
 
-With the belt stopped, open AfferFree and photograph the dashboard. The snapshot shows the tablet, app and service versions, whether Android can resolve the stock `IAuroraInterface` and `ITreadInterface` actions, MetricsService access, and USB IDs with **AfferFree’s own grants**. Reopen the dashboard to refresh it. Service visibility alone cannot verify telemetry.
+**Live readings require an explicit `aurora` or `aurora-refresh` platform.** A dedicated USB ID alone enables diagnostics. Conflicting or simulated variants cannot start live readings. After unlock, AfferFree listens to the stock `IAuroraInterface` on the verified builds below. A G700 can also advertise `ITreadInterface`. That interface belongs to the standard Tread. AfferFree leaves Affernet running and does not open USB, bind SensorData or request an equipment change on Tread+.
 
-Both the equipment and USB client bindings return no sample and explain the wait through `getConnectionError()`. AfferFree opens no controller, requests no USB permission, and leaves Peloton services running. The Prism protocol below applies only to the standard Tread.
+The first packet establishes a baseline. A later packet must advance the controller clock before the dashboard or [equipment binding](CLIENT.md#sample-fields) receives a reading. Repeated times cannot keep the reading alive. A service disconnect, malformed packet, time reversal or 2.5 seconds without progress clears it. The service releases the callback before retrying. Legacy Prism and USB-only clients stay offline.
+
+Speed and grade use tenths. Current and target readings remain separate. **The mph interpretation is provisional.** A zero unit code can be unset. Other unit codes, negative readings and values outside the supported range are withheld. Check the console units before relying on speed. No lock, key, person or motor state is inferred.
+
+With the belt stopped, open AfferFree. If no fresh readings are available, the dashboard shows the tablet, app and service versions, visible stock actions, MetricsService access and USB IDs with AfferFree’s own grants. Reopen the dashboard to refresh that information. A silent controller at rest is inconclusive.
 
 ## Stock callback checks
 
-The dashboard refreshes service metadata on entry. **Check stock callback** separately asks the installed stock package for one data callback. The app checks the service component, version and Binder descriptor. It uses only register and unregister (transactions 1 and 2), sends the callback binder alone on 2.4.444 and includes its package name on newer builds. The caller waits at most 3.5 seconds. A silent controller at rest gives an inconclusive result. These checks publish no workout data and never request USB access.
+The dashboard refreshes service metadata on entry. **Check stock callback** uses the current Aurora subscription if available. Otherwise it requests one data callback from the installed stock package. The app checks the service component, version and Binder descriptor. It uses only register and unregister (transactions 1 and 2), sends the callback binder alone on 2.4.444 and includes its package name on newer builds. The caller waits at most 3.5 seconds. A silent controller at rest gives an inconclusive result. These checks publish no workout data and never request USB access.
 
 | Identity | Stock action in `com.onepeloton.affernetservice` | Expected data |
 | --- | --- | --- |
-| Aurora | `IAuroraInterface` | 68, 74, 76 or 79 TreadData fields. Shows speed and incline as raw integers. |
+| Aurora | `IAuroraInterface` | 68, 74, 76 or 79 TreadData fields. Live speed, grade and targets on confirmed platforms. The check shows raw speed and grade. |
 | Row / Caesar (`317e:a006`) | `ICaesarInterface` | 84 fields. Shows power and stroke rate. |
 | Phoenix (`317e:a00d`) | `phoenix.IPhoenixInterface` | Two length-prefixed 28-byte records. The 3.6.2 reader accepts two optional integer arrays and shows only their lengths. |
 
-The supported stock builds are 2.4.444, 2.4.490, 3.0.1, 3.4.1 and 3.6.2. Phoenix appears in the last two. Other versions get metadata only. V3 (`317e:a007`), the Aurora simulator and recognized bootloaders do not open a reader. The dashboard omits raw packets and identifiers from the callback. The client bindings stay offline.
+The supported stock builds are 2.4.444, 2.4.490, 3.0.1, 3.4.1 and 3.6.2. Phoenix appears in the last two. Other versions get metadata only. V3 (`317e:a007`), the Aurora simulator and recognized bootloaders do not open a reader. The dashboard omits raw packets and identifiers from the callback. Row and Phoenix remain diagnostic only.
 
 ## Tread
 
