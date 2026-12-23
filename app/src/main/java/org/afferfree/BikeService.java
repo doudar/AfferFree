@@ -357,8 +357,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             message = machine == Machine.FLATIRON ? "Waiting for FlatIron USB" : getString(R.string.waiting);
             return false;
         }
-        readOnlyTread = usb == Machine.TREAD && (device.getProductId() != Prism.PRODUCT
-                || (expected == Machine.TREAD && !"prism".equalsIgnoreCase(name.trim())));
+        readOnlyTread = usb == Machine.TREAD && readOnlyPrism(device.getProductId(), name);
         machine = usb;
         if (!manager.hasPermission(device)) {
             trace.stage("permission-required");
@@ -434,6 +433,11 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     private String usbMessage() { return internalBike() ? getString(R.string.waiting) : message; }
     V1Status bike() { return fresh() ? bikeData : null; }
     @Override public FlatironSession.Status flatiron() { return fresh() ? flatData : null; }
+    // A dedicated USB ID permits telemetry even when Android withholds the platform.
+    static boolean readOnlyPrism(int product, String platform) {
+        return product != Prism.PRODUCT || platform == null || !"prism".equalsIgnoreCase(platform.trim());
+    }
+
     boolean readOnlyTread() { return readOnlyTread; }
     @Override public TreadParcel tread() { return fresh() ? treadData : null; }
     @Override public BikeStatus snapshot() { return fresh() ? last : null; }

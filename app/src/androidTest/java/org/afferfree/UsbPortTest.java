@@ -292,6 +292,18 @@ public class UsbPortTest {
         }
     }
 
+    @Test public void prismUsbStillReadsWithoutPlatformButRequiresAnExplicitOriginalForControl() {
+        String denied = Machine.readPlatform(key -> { throw new SecurityException(key); });
+        for (int product : new int[]{Prism.PRODUCT, Prism.PRODUCT_L, Prism.PRODUCT_B}) {
+            Machine usb = Machine.usb(Prism.VENDOR, product);
+            for (String name : new String[]{denied, "", "unknown", "prism-l", "prism-b"}) {
+                assertEquals(Machine.TREAD, Machine.controller(name, usb));
+                assertTrue(BikeService.readOnlyPrism(product, name));
+            }
+            assertEquals(product != Prism.PRODUCT, BikeService.readOnlyPrism(product, " PRISM "));
+        }
+    }
+
     @Test public void ftdiStillStripsEachModemHeaderAndSkipsStatusOnlyPackets() throws Exception {
         assertEquals(Machine.TREAD, Machine.usb(Prism.VENDOR, Prism.PRODUCT));
         assertEquals(Machine.BIKE, Machine.usb(0x0403, 0x6001));

@@ -98,7 +98,7 @@ The supported stock builds are 2.4.444, 2.4.490, 3.0.1, 3.4.1 and 3.6.2. Phoenix
 
 ## Tread
 
-The original **Prism** uses USB `317e:a004` at 115,200 baud. Prism L (`317e:a00e`) and Prism B (`317e:a00f`) use the same envelopes for telemetry only. Tread+ uses a separate service contract.
+The original **Prism** uses USB `317e:a004` at 115,200 baud. On Android, a missing, restricted or unknown platform allows telemetry only. Adjustments require both `a004` and an explicit `prism` identity. Prism L (`317e:a00e`) and Prism B (`317e:a00f`) use the same envelopes for telemetry only. Tread+ uses a separate service contract.
 
 ### Discovery and polling
 
