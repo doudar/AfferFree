@@ -22,16 +22,36 @@ In **Build and release**, choose **Run workflow**. The default `build` stores ar
 
 ## Android signing
 
-For repeatable upgrades, create and retain a private Android signing keystore. Follow the [Android app signing guide](https://developer.android.com/studio/publish/app-signing). Back it up outside Git and configure these GitHub Actions repository secrets.
+**Configure signing before merging to `main`.** Releases and prereleases require the same project key. Missing credentials or a certificate mismatch stop packaging before automatic tagging and publication. Pull requests and manual `build` runs use a single-use test key and produce `-test-key.apk` previews. The signing tests also use disposable keys.
+
+Reuse the existing project key if one exists. For a new signing identity, run this once in PowerShell with JDK 21. Enter a strong password when prompted and back up the keystore and password securely outside Git. Losing the key prevents in-place updates. See the [Android signing guide](https://developer.android.com/studio/publish/app-signing).
+
+```powershell
+$ks = "$HOME\AfferFree-release.p12"
+$keytool = "$env:JAVA_HOME\bin\keytool.exe"
+if (Test-Path -LiteralPath $ks) { throw "Keystore already exists. Reuse it." }
+& $keytool -genkeypair -storetype PKCS12 -keystore $ks -alias afferfree -keyalg RSA -keysize 3072 -validity 10950 -dname "CN=AfferFree"
+& $keytool -list -v -keystore $ks -alias afferfree
+```
+
+In **Settings → Secrets and variables → Actions → Variables**, add the repository variable `AFFERFREE_CERT_SHA256`. Copy the public certificate fingerprint after `SHA256:` in the last command's output. Both plain hex and colon-separated pairs work. Keep this value fixed across releases.
+
+Under **Secrets**, add the following [repository secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
 
 | Secret | Value |
 | --- | --- |
 | `AFFERFREE_KEYSTORE_BASE64` | Base64 of the binary keystore, without wrapping |
-| `AFFERFREE_KEY_ALIAS` | Signing key alias |
+| `AFFERFREE_KEY_ALIAS` | Signing key alias, `afferfree` in the example |
 | `AFFERFREE_STORE_PASSWORD` | Keystore password |
 | `AFFERFREE_KEY_PASSWORD` | Optional key password, defaults to the store password |
 
-Only release builds request signing secrets. Partial signing configuration fails the build. With no signing configuration, packaging generates a temporary single-use certificate, labels the release APK `-test-key.apk` and includes a notice in the release. Different keys cannot update one another in place. Uninstalling an app removes its local data. Keep the same project key for all production releases.
+Treat the Base64 string like the keystore itself. With [GitHub CLI](https://cli.github.com/manual/gh_secret_set) signed in, send it directly to the repository secret from the same PowerShell session. Check the target repository first, especially when working in a fork.
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($ks)) | gh secret set AFFERFREE_KEYSTORE_BASE64 --repo doudar/AfferFree
+```
+
+When switching from an earlier test-key or debug APK, uninstall `org.afferfree` once before installing the project-signed APK. This clears its app data. Future releases signed with the same project key can update in place.
 
 ## Verification and downloads
 
@@ -41,13 +61,14 @@ The build runs the protocol and CLI tests, checks Android lint, builds debug and
 
 | File | Purpose |
 | --- | --- |
-| `AfferFree-VERSION.apk` or `AfferFree-VERSION-test-key.apk` | Installable Android service |
+| `AfferFree-VERSION.apk` | Project-signed Android service |
+| `AfferFree-VERSION-test-key.apk` | Preview only, excluded from publication |
 | `AfferFree-VERSION-client.aar` | Android client library with generated Binder bindings |
 | `AfferFree-VERSION-cli.zip` | Desktop serial reader and synthetic examples |
 | `AfferFree-VERSION-source.zip` | Buildable source, tests, wrapper, docs and CI |
 | `AfferFree-0.2.1-usb-debug.apk` | Bike+ diagnostic build for the v0.2.1 prerelease only |
 | `SHA256SUMS.txt` | Checksums of all uploaded APKs, the AAR and both ZIP files |
 
-Download the listed assets into the same directory and run `sha256sum -c SHA256SUMS.txt`. To inspect the APK signature, use [apksigner](https://developer.android.com/tools/apksigner) with `verify --verbose --print-certs`. Compare the certificate fingerprint with a trusted earlier release before updating.
+Download the release assets into the same directory and run `sha256sum -c SHA256SUMS.txt`. Run [apksigner](https://developer.android.com/tools/apksigner) with `verify --verbose --print-certs` on the APK. Compare `Signer #1 certificate SHA-256 digest` with the project fingerprint and the release notes. The file checksum changes with each build.
 
-The [packaging script](../scripts/ci/package.sh) expects the Gradle outputs from the [workflow](../.github/workflows/build-release.yml), Android Build Tools 36.0.0, JDK 21, Bash, unzip, OpenSSL and sha256sum. Set `OUT_DIR` to an empty directory to run packaging locally. Reference APKs, private captures, test APKs and signing materials are excluded.
+The [packaging script](../scripts/ci/package.sh) expects the Gradle outputs from the [workflow](../.github/workflows/build-release.yml), Android Build Tools 36.0.0, JDK 21, Bash, unzip, OpenSSL and sha256sum. Set `OUT_DIR` to an empty directory. Use `bash scripts/ci/package.sh build` without credentials for a preview, or `bash scripts/ci/package.sh release` with the signing settings above as environment variables. Run `bash scripts/ci/test-signing.sh` to exercise both paths with disposable keys.

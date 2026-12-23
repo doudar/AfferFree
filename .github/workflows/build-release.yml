@@ -29,6 +29,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       channel: ${{ steps.version.outputs.channel }}
+      cert_sha256: ${{ steps.sign.outputs.cert_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +57,8 @@ jobs:
             :protocol:test :cli:test :app:lintDebug :client:lintDebug \
             :app:assembleDebug :app:assembleDebugAndroidTest :client:assembleDebugAndroidTest \
             :app:assembleRelease :client:assembleRelease :cli:distZip sourceZip
+      - name: Test APK signing with disposable keys
+        run: bash scripts/ci/test-signing.sh
       - name: Allow emulator acceleration
         run: sudo chown "$USER" /dev/kvm
       - name: Test USB transfers and Binder integration on Android
@@ -74,13 +77,22 @@ jobs:
           path: build/usb-debug/
           if-no-files-found: error
           retention-days: 14
-      - name: Package and verify artifacts
+      - name: Package preview with a one-time test key
+        if: steps.version.outputs.channel == 'build'
+        run: bash scripts/ci/package.sh build
+      - name: Sign and verify the release APK
+        id: sign
+        if: >-
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish != 'build')) &&
+          (steps.version.outputs.channel == 'release' || steps.version.outputs.channel == 'prerelease')
         env:
-          AFFERFREE_KEYSTORE_BASE64: ${{ steps.version.outputs.channel != 'build' && secrets.AFFERFREE_KEYSTORE_BASE64 || '' }}
-          AFFERFREE_KEY_ALIAS: ${{ steps.version.outputs.channel != 'build' && secrets.AFFERFREE_KEY_ALIAS || '' }}
-          AFFERFREE_STORE_PASSWORD: ${{ steps.version.outputs.channel != 'build' && secrets.AFFERFREE_STORE_PASSWORD || '' }}
-          AFFERFREE_KEY_PASSWORD: ${{ steps.version.outputs.channel != 'build' && secrets.AFFERFREE_KEY_PASSWORD || '' }}
-        run: bash scripts/ci/package.sh
+          CHANNEL: ${{ steps.version.outputs.channel }}
+          AFFERFREE_KEYSTORE_BASE64: ${{ secrets.AFFERFREE_KEYSTORE_BASE64 }}
+          AFFERFREE_KEY_ALIAS: ${{ secrets.AFFERFREE_KEY_ALIAS }}
+          AFFERFREE_STORE_PASSWORD: ${{ secrets.AFFERFREE_STORE_PASSWORD }}
+          AFFERFREE_KEY_PASSWORD: ${{ secrets.AFFERFREE_KEY_PASSWORD }}
+          AFFERFREE_CERT_SHA256: ${{ vars.AFFERFREE_CERT_SHA256 }}
+        run: bash scripts/ci/package.sh "$CHANNEL"
       - name: Include the Bike+ diagnostic APK in the v0.2.1 prerelease
         if: steps.version.outputs.channel == 'prerelease' && steps.version.outputs.tag == 'v0.2.1'
         run: |
@@ -100,7 +112,7 @@ jobs:
 
   publish:
     needs: build
-    if: needs.build.outputs.channel != 'build' && github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (needs.build.outputs.channel == 'release' || needs.build.outputs.channel == 'prerelease')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -116,10 +128,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
           CHANNEL: ${{ needs.build.outputs.channel }}
+          CERT_SHA256: ${{ needs.build.outputs.cert_sha256 }}
         run: |
           set -euo pipefail
           cd release
           sha256sum -c SHA256SUMS.txt
+          if [[ ! $CERT_SHA256 =~ ^[[:xdigit:]]{64}$ || ! -f "AfferFree-${TAG#v}.apk" ]] || compgen -G '*-test-key.apk' >/dev/null; then
+            echo 'Missing verified release APK or unexpected preview APK' >&2
+            exit 1
+          fi
           if [[ "$GITHUB_REF_TYPE" != tag ]] && ! gh api --silent "repos/$GH_REPO/git/ref/tags/$TAG" 2>/dev/null; then
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
           fi
@@ -156,10 +173,10 @@ jobs:
             echo "Review [hardware verification]($docs/README.md) before use. The original Bike has manual resistance. Tread speed changes require a locally started belt. Any app declaring the service permission can send commands."
             echo
             echo "The CLI ZIP includes the desktop reader and sample data. [Verify the downloads]($docs/docs/RELEASING.md#verification-and-downloads) with SHA256SUMS.txt."
+            echo
+            echo "APK signing certificate SHA-256: \`$CERT_SHA256\`"
+            echo
+            echo 'Upgrading from a test-key or debug APK requires uninstalling the old AfferFree app once. This removes its app data. Later releases signed with this certificate can update in place.'
           } > ../notes.md
-          if compgen -G '*-test-key.apk' >/dev/null; then
-            echo >> ../notes.md
-            echo 'This APK uses a single-build test key. Updating from a different signature requires uninstalling the previous app first, which removes its app data.' >> ../notes.md
-          fi
           gh release create "$TAG" --verify-tag --title "AfferFree $TAG" --generate-notes \
             --notes-file ../notes.md "${flags[@]}" ./*.apk ./*.aar ./*.zip SHA256SUMS.txt
