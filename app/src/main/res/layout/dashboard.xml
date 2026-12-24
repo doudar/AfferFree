@@ -30,6 +30,9 @@
                 <TextView style="@style/Label.Section" android:id="@+id/action_title" android:text="@string/control" />
                 <TextView style="@style/Label" android:id="@+id/action_hint" android:background="@drawable/surface"
                     android:padding="16dp" android:visibility="gone" android:lineSpacingExtra="5dp"/>
+                <Button android:id="@+id/aurora_adjust" android:layout_width="match_parent"
+                    android:layout_height="56dp" android:layout_marginTop="10dp" android:visibility="gone"
+                    android:text="@string/aurora_adjust" android:textAllCaps="false"/>
                 <Button android:id="@+id/check_callback" android:layout_width="match_parent"
                     android:layout_height="56dp" android:layout_marginTop="10dp" android:visibility="gone"
                     android:text="@string/check_callback" android:textAllCaps="false"/>

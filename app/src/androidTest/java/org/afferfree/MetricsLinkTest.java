@@ -115,6 +115,57 @@ public class MetricsLinkTest {
         return field;
     }
 
+    private static Bundle treadmill(double speed, Double incline) {
+        Bundle event = new Bundle();
+        event.putString("metrics_callback_type_name", "METRICS");
+        Bundle pair = new Bundle();
+        Bundle speedMap = new Bundle();
+        speedMap.putDouble("current", speed);
+        pair.putBundle("speed", speedMap);
+        if (incline != null) {
+            Bundle gradeMap = new Bundle();
+            gradeMap.putDouble("current", incline);
+            pair.putBundle("incline", gradeMap);
+        }
+        // Unknown fields in the event are never authoritative safety information.
+        pair.putBoolean("unlocked", true);
+        pair.putBoolean("safety_key", true);
+        event.putBundle("metrics_tread_map", pair);
+        return event;
+    }
+
+    @Test public void treadPlusHasOneSubscriptionAndRejectsPartialAndLateData() throws Exception {
+        Fake app = new Fake();
+        MetricsLink link = MetricsLink.treadPlus(app);
+        try (link) {
+            link.connect();
+            app.publish(event(195, 80, 12.0));
+            app.publish(treadmill(1.3, 0.0));
+            SystemClock.sleep(110);
+            app.publish(treadmill(2.0, null));
+            app.publish(treadmill(1.3, 0.0));
+            MetricsLink.Sample first = link.next();
+            assertNull(first.status);
+            assertEquals(1.3, first.tread.speed(), 0);
+            assertEquals(2, first.tread.updates());
+            SystemClock.sleep(2);
+            app.publish(treadmill(1.6, 1.5));
+            app.publish(treadmill(8.7, null));
+            app.publish(event(100, 60, 15.0));
+            MetricsLink.Sample next = link.next();
+            assertEquals(1.6, next.tread.speed(), 0);
+            assertEquals(1.5, next.tread.incline(), 0);
+            assertEquals(3, next.tread.updates());
+            app.connection.onServiceDisconnected(app.component);
+            app.publish(treadmill(9, 11.0));
+            assertThrows(IOException.class, link::next);
+        }
+        app.publish(treadmill(9, 11.0));
+        assertThrows(IOException.class, link::next);
+        assertEquals(Arrays.asList(3, 4), app.requests);
+        assertEquals(1, app.releases);
+    }
+
     @Test public void singleReadOnlySubscriptionDeliversOnlyCompleteFreshSamples() throws Exception {
         Fake app = new Fake();
         MetricsLink link = new MetricsLink(app);

@@ -49,6 +49,39 @@ public class AuroraTest {
         }
     }
 
+    @Test public void metricsFallbackPublishesWithoutTargetsKeysOrCommandAuthority() throws Exception {
+        BikeService service = new BikeService();
+        try {
+            service.selectDiagnostics(Machine.AURORA);
+            IAfferFree equipment = IAfferFree.Stub.asInterface(service.onBind(AfferFree.intent()));
+            IAfferFree usb = IAfferFree.Stub.asInterface(service.onBind(AfferFree.usbIntent()));
+            for (int n = 2; n <= 9; n++) {
+                TreadMetrics sample = new TreadMetrics(n / 2.0, 1.5, "mph", "%", SystemClock.elapsedRealtime(), n);
+                service.publishTreadMetrics(sample);
+                assertEquals(sample, service.treadMetrics());
+                assertEquals(sample, TreadMetrics.fromBundle(equipment.getLatest()));
+                assertNull(usb.getLatest());
+                assertNull(service.tread());
+                assertNull(service.aurora());
+                assertNull(service.bike());
+                assertEquals(AfferFree.METRICS_SERVICE, service.bikeSource());
+                assertFalse(equipment.getLatest().containsKey(AfferFree.TREAD_LOCKED));
+                assertFalse(equipment.getLatest().containsKey(AfferFree.SAFETY_KEY));
+            }
+            assertThrows(IllegalStateException.class, () -> equipment.setIncline(20));
+            assertThrows(IllegalStateException.class, () -> equipment.setSpeed(10));
+            assertThrows(IllegalStateException.class, equipment::stopBelt);
+            assertThrows(IllegalStateException.class, () -> usb.setSpeed(10));
+            service.selectDiagnostics(Machine.PHOENIX);
+            assertNull(service.treadMetrics());
+            assertNull(equipment.getLatest());
+            service.publishTreadMetrics(new TreadMetrics(1, 0, "", "", SystemClock.elapsedRealtime(), 10));
+            assertNull(equipment.getLatest());
+        } finally {
+            service.onDestroy();
+        }
+    }
+
     @Test public void liveTreadPlusOnlyPublishesToEquipmentAndClearsOnControllerChange() throws Exception {
         BikeService service = new BikeService();
         try {

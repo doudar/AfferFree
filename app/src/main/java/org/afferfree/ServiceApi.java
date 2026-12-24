@@ -117,6 +117,13 @@ final class ServiceApi extends IAfferFree.Stub {
         publish(b);
     }
 
+    void treadMetrics(TreadMetrics sample) {
+        Bundle b = new Bundle();
+        sample.writeTo(b);
+        b.putLong(SEQUENCE, ++sequence);
+        publish(b);
+    }
+
     void treadmill(TreadStatus s, long received) {
         Bundle b = sample(TREAD, USB, received);
         b.putDouble(SPEED_MPH, s.speed / 10.0);

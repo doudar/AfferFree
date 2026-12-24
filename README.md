@@ -11,14 +11,14 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+, Tread and 
 | Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Guarded speed and incline targets on 2.50 and 2.74, belt stop | USB `317e:a004` |
 | Tread (Prism L/B) | Experimental speed, incline and safety telemetry | None | USB `317e:a00e` or `317e:a00f` |
 | FlatIron | Experimental cadence, watts, estimated resistance, brake position and state | None | FTDI USB `317e:a00b` |
-| Tread+ (Aurora) | [Experimental speed, grade and targets](docs/EQUIPMENT.md#tread-aurora) | None | Read-only stock service on confirmed Aurora |
+| Tread+ (Aurora) | [Experimental speed and incline](docs/EQUIPMENT.md#tread-aurora) | [Local steps on supported consoles](docs/EQUIPMENT.md#local-adjustments-on-supported-consoles) | Affernet with a read-only MetricsService fallback |
 | Row (Caesar), Phoenix | [Diagnostics only](docs/EQUIPMENT.md#stock-callback-checks) | None | Platform, `317e:a006` or `317e:a00d` |
 
 **Hardware status** — Experimental. A separate Android app received [live SensorData readings on a stationary original Bike](docs/EQUIPMENT.md#hardware-verification). A [Bike+ tester](https://github.com/doudar/AfferFree/issues/1) reported working USB telemetry. Original Bike readings under load, the FTDI adapter and physical Tread operation still need verification. Tread+ (Aurora) uses a different controller.
 
 ## Install and start
 
-**Tread+ owners** can open the dashboard with the belt stopped. Leave Affernet running and USB permissions unchanged. The dashboard shows fresh readings when available. Speed in mph is provisional. Compare the units with the console. If the reader stays offline, tap **Check stock callback** and photograph the report. No callback while idle is inconclusive. Row and Phoenix owners can also check one callback while the equipment is idle.
+**Tread+ owners** can open the dashboard with the belt stopped. Leave Affernet running and USB permissions unchanged. The dashboard tries Affernet first, then MetricsService. Affernet speed in mph is provisional. On MetricsService, look for a rising **Updates** count. Values marked **raw** lack a unit label. Compare them with the console and include the console units in your report. No motion test is needed. If the reader stays offline, tap **Check stock callback** and photograph the report. No callback while idle is inconclusive. Row and Phoenix owners can also check one callback while the equipment is idle.
 
 Download the service APK and the client AAR from the same [GitHub release](https://github.com/doudar/AfferFree/releases) or [CI build](https://github.com/doudar/AfferFree/actions/workflows/build-release.yml). A build labeled `test-key` uses a temporary signing certificate. An installed APK with a different signature must be uninstalled before installing that build.
 

@@ -28,7 +28,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-/** A read-only subscription to the original Bike readings already published by Workout Services. */
+/** One read-only subscription to Bike or Tread+ readings published by Workout Services. */
 final class MetricsLink implements ServiceConnection, AutoCloseable {
     static final String PACKAGE = "com.onepeloton.workoutservices.app";
     private static final String SERVICE = "com.onepeloton.workoutservices.metrics.IMetricsServiceInterface";
@@ -41,7 +41,12 @@ final class MetricsLink implements ServiceConnection, AutoCloseable {
     static final class Sample {
         final V1Status status;
         final long received;
-        Sample(V1Status status, long received) { this.status = status; this.received = received; }
+        final TreadMetrics tread;
+        Sample(V1Status status, TreadMetrics tread, long received) {
+            this.status = status;
+            this.tread = tread;
+            this.received = received;
+        }
     }
 
     private final Context context;
@@ -54,7 +59,16 @@ final class MetricsLink implements ServiceConnection, AutoCloseable {
     private Sample pending;
     private long lastReceived = -1, deadline;
 
-    MetricsLink(Context context) { this.context = context; }
+    private final TreadMetrics.Stream treadStream;
+
+    MetricsLink(Context context) { this(context, null); }
+
+    private MetricsLink(Context context, TreadMetrics.Stream stream) {
+        this.context = context;
+        treadStream = stream;
+    }
+
+    static MetricsLink treadPlus(Context context) { return new MetricsLink(context, new TreadMetrics.Stream()); }
 
     private static Intent intent() { return new Intent(SERVICE).setPackage(PACKAGE); }
 
@@ -177,8 +191,9 @@ final class MetricsLink implements ServiceConnection, AutoCloseable {
             if (link != null) {
                 long received = SystemClock.elapsedRealtime();
                 try {
-                    V1Status status = data.readInt() == 0 ? null : decode(data.readBundle(MetricsLink.class.getClassLoader()));
-                    if (status != null) link.accept(status, received);
+                    if (data.readInt() != 0) link.accept(data.readBundle(MetricsLink.class.getClassLoader()), received);
+                } catch (IOException changed) {
+                    link.fail(changed);
                 } catch (RuntimeException ignored) {
                     // Malformed or unknown payloads must not refresh the reading deadline.
                 }
@@ -210,11 +225,14 @@ final class MetricsLink implements ServiceConnection, AutoCloseable {
         return new V1Status((int) Math.round(rpm), (int) Math.round(watts * 100), (int) Math.round(level), -1, "", null);
     }
 
-    private synchronized void accept(V1Status status, long received) {
+    private synchronized void accept(Bundle event, long received) throws IOException {
         if (failure != null || received < lastReceived || (deadline != 0 && received >= deadline)) return;
+        V1Status bike = treadStream == null ? decode(event) : null;
+        TreadMetrics tread = treadStream == null ? null : treadStream.receive(event, received);
+        if (bike == null && tread == null) return;
         lastReceived = received;
-        deadline = received + 6000;
-        pending = new Sample(status, received);
+        deadline = received + (tread == null ? 6000 : AfferFree.METRICS_MAX_AGE_MS);
+        pending = new Sample(bike, tread, received);
         notifyAll();
     }
 
@@ -225,7 +243,10 @@ final class MetricsLink implements ServiceConnection, AutoCloseable {
             if (failure != null) throw failure;
             long now = SystemClock.elapsedRealtime();
             if (now >= deadline) {
-                fail(new SocketTimeoutException(lastReceived < 0 ? "No MetricsService readings" : "MetricsService stalled"));
+                String reason = lastReceived >= 0 ? "MetricsService stalled" :
+                        treadStream != null && treadStream.last() != null ? "MetricsService sent only a snapshot" :
+                        "No MetricsService readings";
+                fail(new SocketTimeoutException(reason));
                 throw failure;
             }
             if (pending != null) {

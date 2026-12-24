@@ -6,7 +6,7 @@ Use the `client` Android library from a service, activity or another process. Th
 
 | Intent | Action | Readings |
 | --- | --- | --- |
-| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData or MetricsService, or read-only Tread+ telemetry |
+| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData, Bike or Tread+ MetricsService, or Tread+ Affernet telemetry |
 | `AfferFree.usbIntent()` | `org.afferfree.client.USB` | Direct USB only, compatible with 0.2.1 |
 
 Apps already compiled against 0.2.1 keep their USB-only binding. To use SensorData, rebuild with the newer AAR and use `AfferFree.intent()`. If your app requires direct USB, use `usbIntent()` when updating the library.
@@ -143,10 +143,13 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 | --- | --- | --- |
 | `MACHINE` | String | `BIKE`, `BIKE_PLUS`, `FLATIRON`, `TREAD` or `TREAD_PLUS` |
 | `SOURCE` | String | `USB`, `SENSOR_DATA`, `METRICS_SERVICE` or `AURORA_STOCK` |
-| `STOCK_VERSION`, `SPEED_UNIT_RAW` | int | Tread+ service version code and unmodified unit field |
-| `CONTROLLER_TIME` | long | Tread+ source clock. Compare only within one connection. Use `RECEIVED_MS` for age |
-| `SPEED_RAW`, `GRADE_RAW`, `TARGET_SPEED_RAW`, `TARGET_GRADE_RAW` | int | Tread+ actual values and targets, in tenths |
-| `SPEED_UNIT_CONFIRMED` | boolean | False on Tread+. The speed fields in mph are provisional |
+| `STOCK_VERSION`, `SPEED_UNIT_RAW` | int | Tread+ Affernet version code and unmodified unit field |
+| `CONTROLLER_TIME` | long | Tread+ Affernet source clock. Compare only within one connection. Use `RECEIVED_MS` for age |
+| `SPEED_RAW`, `GRADE_RAW`, `TARGET_SPEED_RAW`, `TARGET_GRADE_RAW` | int | Tread+ Affernet actual values and targets, in tenths |
+| `SPEED_UNIT_CONFIRMED` | boolean | False on Affernet Tread+. True only with a recognized MetricsService speed unit |
+| `METRICS_SPEED`, `METRICS_INCLINE` | double | Tread+ MetricsService current values in the original scale |
+| `METRICS_SPEED_UNIT`, `METRICS_INCLINE_UNIT` | String | Canonical speed unit (`mph`, `km/h`, `m/s`) and grade unit (`%`). Empty when omitted |
+| `METRICS_UPDATES` | long | Complete updates in this Tread+ subscription, including its initial snapshot |
 | `RECEIVED_MS` | long | Android elapsed realtime in ms when the service completed the reading |
 | `SEQUENCE` | long | Increasing counter within the service lifetime |
 | `RPM`, `RESISTANCE` | int | Bike crank rpm and resistance 0–100. FlatIron resistance is estimated from brake position. |
@@ -171,7 +174,12 @@ The SensorData reader collects four sequential measurements on the tested Bike, 
 
 Keep the same subscription when the service switches readers. Check `SOURCE` for each sample. MetricsService reports cadence, watts and manual resistance at about one update per second. It supplies no ADC, motor targets or calibration data. Use the matching client library so freshness checks allow for this interval.
 
-For [Tread+](EQUIPMENT.md#tread-aurora), check the equipment service metadata flag `org.afferfree.AURORA_TELEMETRY`. Subscribe to `AfferFree.intent()`. Expect `MACHINE=tread_plus` and `SOURCE=aurora_stock`. Keep current speed and grade separate from targets. The stock unit field can default to zero. Label speed as provisional and retain the raw unit code. No Tread+ command is supported, including stop. Use the console for all controls.
+For [Tread+](EQUIPMENT.md#tread-aurora), check the equipment service metadata flag `org.afferfree.AURORA_TELEMETRY`. Subscribe to `AfferFree.intent()`. Check `MACHINE=tread_plus` first, then branch on `SOURCE`.
+
+* `aurora_stock` keeps current speed and grade separate from targets. The unit field can default to zero. Label speed as provisional and retain the raw unit code.
+* `metrics_service` carries a complete pair of current readings. `SPEED_MPH` and `GRADE_PERCENT` are present only when their respective units are known. Use `containsKey` before reading them. Omitted units mean the corresponding value is raw. Never apply the Affernet tenths conversion to this source. It supplies no targets, controller clock, safety state or command channel.
+
+Use the console for all Tread+ controls, including stop. Neither source enables commands on the equipment API.
 
 ## Send motor commands with standalone AfferFree
 
