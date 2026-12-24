@@ -83,6 +83,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private boolean bound, sending;
     private String displayedSource;
     private AuroraReader.Sample displayedAurora;
+    private TreadMetrics displayedMetrics;
     private Action selected;
     private Button command, send, checkCallback;
     private java.util.concurrent.Future<?> callbackCheck;
@@ -105,6 +106,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
         send = findViewById(R.id.send);
         checkCallback = findViewById(R.id.check_callback);
         checkCallback.setOnClickListener(v -> checkCallback());
+        findViewById(R.id.aurora_adjust).setOnClickListener(v -> AuroraAdjustments.show(this));
         value = findViewById(R.id.value);
         range = findViewById(R.id.range);
         state = findViewById(R.id.state);
@@ -205,7 +207,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         BikeService service = bike;
         callbackCheck = writes.submit(() -> {
             if (service.machine() != target) return;
-            String result = ControllerProbe.inspect(getApplicationContext(), target);
+            TreadMetrics metrics = service.treadMetrics();
+            String result = metrics != null ? metrics.summary() : ControllerProbe.inspect(getApplicationContext(), target);
             if (Thread.currentThread().isInterrupted()) return;
             ui.post(() -> {
                 if (isDestroyed() || displayed != target || bike != service) return;
@@ -216,7 +219,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
     }
 
     private void configure(Machine machine, String source) {
-        boolean liveAurora = AfferFree.AURORA_STOCK.equals(source);
+        boolean metricsTread = machine == Machine.AURORA && AfferFree.METRICS_SERVICE.equals(source);
+        boolean liveAurora = metricsTread || AfferFree.AURORA_STOCK.equals(source);
         boolean readOnly = machine == Machine.FLATIRON || machine == Machine.AURORA
                 || (machine == Machine.TREAD && bike != null && bike.readOnlyTread());
         if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly) return;
@@ -224,6 +228,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         displayedReadOnly = readOnly;
         checkCallback.setVisibility(ControllerProbe.action(machine) == null ? View.GONE : View.VISIBLE);
         checkCallback.setEnabled(true);
+        boolean localSteps = AfferFree.AURORA_STOCK.equals(source) && AuroraAdjustments.supported();
+        findViewById(R.id.aurora_adjust).setVisibility(localSteps ? View.VISIBLE : View.GONE);
         displayed = machine;
         displayedSource = source;
         boolean tread = machine == Machine.TREAD || liveAurora;
@@ -233,7 +239,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         metricsTitle.setVisibility(readings.getVisibility());
         firstLabel.setText(tread ? R.string.speed_label : R.string.power);
         secondLabel.setText(tread ? R.string.grade_label : R.string.rpm);
-        thirdLabel.setText(liveAurora ? R.string.speed_target : tread ? R.string.key_label : R.string.resistance);
+        thirdLabel.setText(metricsTread ? R.string.metrics_updates :
+                liveAurora ? R.string.speed_target : tread ? R.string.key_label : R.string.resistance);
         controller.setText(switch (machine) {
             case NONE -> R.string.equipment;
             case PLUS -> R.string.usb_id;
@@ -256,12 +263,12 @@ public final class Dashboard extends Activity implements ServiceConnection {
             case BIKE -> R.string.manual_title;
             case TREAD -> readOnly ? R.string.reader_title : R.string.tread_control;
             case FLATIRON -> R.string.reader_title;
-            case AURORA -> liveAurora ? R.string.reader_title : R.string.diagnostic_title;
+            case AURORA -> localSteps ? R.string.tread_control : liveAurora ? R.string.reader_title : R.string.diagnostic_title;
             default -> R.string.diagnostic_title;
         });
         actions.setVisibility(controls ? View.VISIBLE : View.GONE);
         actionHint.setVisibility(controls ? View.GONE : View.VISIBLE);
-        actionHint.setText(machine == Machine.AURORA ? R.string.aurora_hint
+        actionHint.setText(localSteps ? R.string.aurora_step_hint : machine == Machine.AURORA ? R.string.aurora_hint
                 : machine.diagnosticsOnly() ? R.string.diagnostic_hint
                 : readOnly ? R.string.reader_hint : machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
     }
@@ -285,20 +292,32 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     private void render(Machine machine, String message, BikeStatus s, V1Status v, TreadParcel t) {
         AuroraReader.Sample aurora = machine == Machine.AURORA && bike != null ? bike.aurora() : null;
-        if (machine.diagnosticsOnly() && displayed == machine && aurora == displayedAurora) {
+        TreadMetrics metrics = machine == Machine.AURORA && bike != null ? bike.treadMetrics() : null;
+        if (machine.diagnosticsOnly() && displayed == machine && aurora == displayedAurora && metrics == displayedMetrics) {
             if (!message.contentEquals(state.getText())) state.setText(message);
             return;
         }
         displayedAurora = aurora;
+        displayedMetrics = metrics;
         FlatironSession.Status flat = machine == Machine.FLATIRON && bike != null ? bike.flatiron() : null;
-        String source = aurora != null ? AfferFree.AURORA_STOCK
+        String source = metrics != null ? AfferFree.METRICS_SERVICE : aurora != null ? AfferFree.AURORA_STOCK
                 : machine == Machine.BIKE && bike != null ? bike.bikeSource() : AfferFree.USB;
         configure(machine, source);
-        boolean live = s != null || t != null || v != null || flat != null || aurora != null;
+        boolean live = s != null || t != null || v != null || flat != null || aurora != null || metrics != null;
         send.setEnabled(!displayedReadOnly && !sending && (s != null || t != null));
         send.setAlpha(send.isEnabled() ? 1f : 0.45f);
         state.setText(message);
         state.setTextColor(live ? 0xffc2f861 : 0xffffd08c);
+        if (metrics != null) {
+            firstLabel.setText(metrics.speedUnit().isEmpty() ? R.string.metrics_raw_speed : R.string.speed_label);
+            secondLabel.setText(metrics.inclineUnit().isEmpty() ? R.string.metrics_raw_grade : R.string.grade_label);
+            watts.setText(getString(R.string.metrics_value, metrics.speedUnit().isEmpty() ? metrics.speed() : metrics.mph()));
+            rpm.setText(getString(R.string.metrics_value, metrics.incline()));
+            resistance.setText(getString(R.string.metrics_count, metrics.updates()));
+            hint.setText(metrics.hasUnits() ? R.string.tread_metrics_live : R.string.tread_metrics_raw);
+            details.setText(metrics.summary());
+            return;
+        }
         if (aurora != null) {
             ControllerCallback.Aurora frame = aurora.frame();
             watts.setText(decimal(frame.speed()));
@@ -315,7 +334,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
             writes.execute(() -> {
                 String report = ControllerDiagnostics.snapshot(getApplicationContext(), machine);
                 ui.post(() -> {
-                    if (!isDestroyed() && displayed == machine && displayedAurora == null) details.setText(report);
+                    if (!isDestroyed() && displayed == machine && displayedAurora == null && displayedMetrics == null) details.setText(report);
                 });
             });
             return;

@@ -55,6 +55,8 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             platformChanged = true;
             AuroraReader active = aurora;
             if (active != null) active.cancel();
+            MetricsLink workout = metrics;
+            if (machine == Machine.AURORA && workout != null) workout.cancel();
         }
     };
     private final UsbTrace trace = new UsbTrace();
@@ -77,6 +79,8 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     private volatile SensorDataLink sensorData;
     private volatile MetricsLink metrics;
     private boolean tryMetrics;
+    private boolean tryTreadMetrics;
+    private volatile TreadMetrics treadMetricsData;
     // One attempt per internal serial session, even when SensorData reconnects.
     private volatile PassiveBikeBinding stock;
     private volatile Support sensorMode = Support.NONE;
@@ -175,6 +179,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             disconnect();
             sensorMode = Support.NONE;
             tryMetrics = false;
+            tryTreadMetrics = false;
             requestedId = -1;
             retryMs = 1000;
             message = selected.label + " detected · Waiting for verified readings";
@@ -196,6 +201,20 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 disconnect();
                 sensorMode = Support.NONE;
                 tryMetrics = false;
+                tryTreadMetrics = false;
+            }
+            // Both Tread+ providers are passive. A generic USB adapter must never take over
+            // while waiting for Workout Services or while its subscription is active.
+            if (machine == Machine.AURORA && metrics != null) {
+                MetricsLink.Sample update = metrics.next();
+                if (platformObservers < 2 && !AuroraReader.identified(this)) {
+                    platformChanged = true;
+                    disconnect();
+                } else if (update != null) {
+                    publishTreadMetrics(update.tread);
+                }
+                delay = 0;
+                return;
             }
             if (aurora != null) {
                 AuroraReader.Sample reading;
@@ -223,7 +242,15 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                     if (Machine.confirmedAurora(name)) {
                         platformDiagnostics = false;
                         if (getSystemService(UserManager.class).isUserUnlocked()) {
-                            aurora = AuroraReader.open(this);
+                            if (tryTreadMetrics) {
+                                tryTreadMetrics = false;
+                                if (!MetricsLink.available(this)) throw new IOException("MetricsService unavailable");
+                                message = "Waiting for live Tread+ readings from MetricsService";
+                                metrics = MetricsLink.treadPlus(this);
+                                if (!stopped && !platformChanged) metrics.connect();
+                            } else {
+                                aurora = AuroraReader.open(this);
+                            }
                             delay = 0;
                         }
                         return;
@@ -316,7 +343,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             // Space out attempts to claim a busy USB interface or serial service.
             tryMetrics = internalBike() && metrics == null && !retryWithoutStock
                     && (stock == null || !stock.awaitingRetry());
-            if (machine == Machine.PLUS || machine == Machine.FLATIRON || machine == Machine.AURORA || internalBike()) {
+            // Close the stock subscription before attempting the fallback. Back off only
+            // after both readers have failed, then retry in the original order.
+            tryTreadMetrics = machine == Machine.AURORA && aurora != null && !platformChanged;
+            if (tryTreadMetrics) {
+                delay = 0;
+            } else if (machine == Machine.PLUS || machine == Machine.FLATIRON || machine == Machine.AURORA || internalBike()) {
                 delay = retryMs;
                 retryMs = Math.min(machine == Machine.AURORA ? 30000 : 8000, retryMs * 2);
             }
@@ -445,6 +477,15 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         api.aurora(sample);
     }
 
+    void publishTreadMetrics(TreadMetrics sample) {
+        if (machine != Machine.AURORA || stopped || platformChanged) return;
+        treadMetricsData = sample;
+        connected(sample.receivedMs());
+        api.treadMetrics(sample);
+    }
+
+    TreadMetrics treadMetrics() { return fresh() && !platformChanged ? treadMetricsData : null; }
+
     AuroraReader.Sample aurora() { return fresh() && !platformChanged ? auroraData : null; }
 
     private void connected() { connected(SystemClock.elapsedRealtime()); }
@@ -455,7 +496,9 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         boolean first = received < 0;
         received = timestamp;
         if (first) {
-            message = machine == Machine.AURORA ? "Tread+ via stock service · read only"
+            message = treadMetricsData != null ? "Tread+ via MetricsService · read only"
+                    : machine == Machine.AURORA ? (AuroraAdjustments.supported()
+                    ? "Tread+ via stock service" : "Tread+ via stock service · read only")
                     : metrics != null ? "Bike connected via MetricsService"
                     : internalBike() ? "Bike connected via SensorData" : machine.label + " connected";
             main.post(() -> foreground(fresh()));
@@ -470,12 +513,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
     Machine machine() { return machine; }
     private boolean internalBike() { return sensorMode != Support.NONE; }
     String bikeSource() {
-        if (machine == Machine.AURORA) return AfferFree.AURORA_STOCK;
+        if (machine == Machine.AURORA) return treadMetricsData != null ? AfferFree.METRICS_SERVICE : AfferFree.AURORA_STOCK;
         if (metrics != null) return AfferFree.METRICS_SERVICE;
         return internalBike() ? AfferFree.SENSOR_DATA : AfferFree.USB;
     }
     private String usbMessage() {
-        if (auroraData != null) return "Tread+ is available through the equipment service only";
+        if (auroraData != null || treadMetricsData != null) return "Tread+ is available through the equipment service only";
         return internalBike() ? getString(R.string.waiting) : message;
     }
     V1Status bike() { return fresh() ? bikeData : null; }
@@ -513,6 +556,9 @@ public final class BikeService extends Service implements BikeBinder.Controller,
 
     @Override public void adjust(Prism.Control command, int tenths) {
         TreadSession direct = serialTread;
+        if (machine == Machine.AURORA) {
+            throw new IllegalStateException("Tread+ read only on this interface");
+        }
         if (readOnlyTread) throw new IllegalStateException("Prism variant is read-only");
         if (stopped || machine != Machine.TREAD || direct == null) {
             throw new IllegalStateException("Tread offline");
@@ -571,6 +617,7 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         bikeData = null;
         treadData = null;
         auroraData = null;
+        treadMetricsData = null;
     }
 
     private void releaseStock() {

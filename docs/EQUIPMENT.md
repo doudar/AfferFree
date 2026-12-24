@@ -80,17 +80,46 @@ The CLI captures 13 decoded bytes per reply. Replay checks the CRC and estimates
 
 On Android, the service checks `Settings.Global["peloton_platform"]` before selecting a USB controller, including after boot, a grant or a reconnect. An explicit `aurora` or `aurora-` variant takes precedence over a shared G700 tablet and any USB grant. The FTDI IDs `0403:6001` and `0403:6015` alone cannot identify a Tread+. If the platform changes to Aurora, the service releases its previous reader. USB `317e:a008` identifies Aurora Refresh even when the platform setting is missing.
 
-**Live readings require an explicit `aurora` or `aurora-refresh` platform.** A dedicated USB ID alone enables diagnostics. Conflicting or simulated variants cannot start live readings. After unlock, AfferFree listens to the stock `IAuroraInterface` on the verified builds below. A G700 can also advertise `ITreadInterface`. That interface belongs to the standard Tread. AfferFree leaves Affernet running and does not open USB, bind SensorData or request an equipment change on Tread+.
+**Live readings require an explicit `aurora` or `aurora-refresh` platform.** A dedicated USB ID alone enables diagnostics. Conflicting or simulated variants cannot start live readings. After unlock, AfferFree listens to the stock `IAuroraInterface` on the verified builds below. A G700 can also advertise `ITreadInterface`. That interface belongs to the standard Tread. AfferFree leaves Affernet running. It does not open USB, bind SensorData or change equipment during detection or telemetry.
 
-The first packet establishes a baseline. A later packet must advance the controller clock before the dashboard or [equipment binding](CLIENT.md#sample-fields) receives a reading. Repeated times cannot keep the reading alive. A service disconnect, malformed packet, time reversal or 2.5 seconds without progress clears it. The service releases the callback before retrying. Legacy Prism and USB-only clients stay offline.
+The first packet establishes a baseline. A later packet must advance the controller clock before the dashboard or [equipment binding](CLIENT.md#sample-fields) receives a reading. Repeated times cannot keep the reading alive. A service disconnect, malformed packet, time reversal or 2.5 seconds without progress clears it. The service releases the callback before trying MetricsService. Legacy Prism and USB-only clients stay offline.
 
-Speed and grade use tenths. Current and target readings remain separate. **The mph interpretation is provisional.** A zero unit code can be unset. Other unit codes, negative readings and values outside the supported range are withheld. Check the console units before relying on speed. No lock, key, person or motor state is inferred.
+Speed and grade use tenths. Current and target readings remain separate. **The mph interpretation is provisional.** A zero unit code can be unset. Other unit codes, negative readings and values outside the supported range are withheld. Check the console units before relying on speed. The equipment API exposes no lock, key, presence or motor state for Tread+.
+
+**If Affernet is unavailable, blocked or stops delivering valid updates**, AfferFree tries the existing Workout Services subscription on confirmed Aurora only. Each update must contain both `speed.current` and `incline.current` in the same `metrics_tread_map`. A single cached pair or a burst at registration cannot establish a live stream. Allow five seconds to establish readings. A 2.5-second gap or change of units ends the subscription. After a failure the service retries Affernet first with backoff.
+
+The dashboard shows the number of complete updates. It labels unitless readings **raw**. Compare them with the console and record its units. These values have no implied scale. MetricsService exposes no verified Tread Lock or safety key state and no belt or grade control. Android user unlock only permits service access. It says nothing about Tread Lock.
 
 With the belt stopped, open AfferFree. If no fresh readings are available, the dashboard shows the tablet, app and service versions, visible stock actions, MetricsService access and USB IDs with AfferFree’s own grants. Reopen the dashboard to refresh that information. A silent controller at rest is inconclusive.
 
+### Local adjustments on supported consoles
+
+**MetricsService and the equipment API are read-only on Tread+.** A separate,
+direct stock connection can offer **Adjust speed or incline** on an eligible
+console. This is experimental and has only been exercised with synthetic
+inputs. Use the physical controls for starting, stopping and emergencies.
+
+The local option requires a system installation of Affernet 3.0.1 and matching
+smart card 107 and motor board 86 status. The app waits for a positive unlock
+notification in the current connection. An already unlocked console may never
+send one. The app also checks the hardware lock, safety key, runner detection,
+actual motion, warnings, active errors, packet integrity and progress. No
+reading can change a lock or enable a bypass. The stock service retains its
+own Tread Lock check.
+
+Each confirmation permits one 0.1 mph or 0.5 percentage point step within
+the controller's limits during a steady run. A changed target, stalled
+stream, removed key, disconnected provider or expired confirmation prevents
+that step. The stock call is one-way. The app requires target feedback and
+settled readings before another step. It never queues or retries a request.
+There is no remote adjustment, belt start, remote stop or PIN operation.
+
+The hardware checks, notification timing and physical response still need
+controlled bench validation. A Tread+ diagnostics report only needs readings.
+
 ## Stock callback checks
 
-The dashboard refreshes service metadata on entry. **Check stock callback** uses the current Aurora subscription if available. Otherwise it requests one data callback from the installed stock package. The app checks the service component, version and Binder descriptor. It uses only register and unregister (transactions 1 and 2), sends the callback binder alone on 2.4.444 and includes its package name on newer builds. The caller waits at most 3.5 seconds. A silent controller at rest gives an inconclusive result. These checks publish no workout data and never request USB access.
+The dashboard refreshes service metadata on entry. **Check stock callback** uses the current Tread+ subscription if available. Otherwise it requests one data callback from the installed stock package. The app checks the service component, version and Binder descriptor. It uses only register and unregister (transactions 1 and 2), sends the callback binder alone on 2.4.444 and includes its package name on newer builds. The caller waits at most 3.5 seconds. A silent controller at rest gives an inconclusive result. These checks publish no workout data and never request USB access.
 
 | Identity | Stock action in `com.onepeloton.affernetservice` | Expected data |
 | --- | --- | --- |
