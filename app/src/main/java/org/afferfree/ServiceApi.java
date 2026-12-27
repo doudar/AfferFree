@@ -26,6 +26,8 @@ final class ServiceApi extends IAfferFree.Stub {
     private volatile Bundle last;
     private long sequence;
 
+    boolean listening() { return listeners.getRegisteredCallbackCount() > 0; }
+
     ServiceApi(BikeBinder.Controller bike, TreadBinder.Controller tread) {
         this(bike, tread, () -> bike.message());
     }

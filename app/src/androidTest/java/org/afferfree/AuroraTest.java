@@ -10,11 +10,58 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.afferfree.client.AfferFree;
 import org.afferfree.client.IAfferFree;
 import org.afferfree.client.IMetricsListener;
+import org.afferfree.protocol.AuroraStream;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 
 public class AuroraTest {
+    @Test public void usbPublishesObservedFlagsAndTargetsButCannotBecomeStockOrControlPrism() throws Exception {
+        BikeService service = new BikeService();
+        try {
+            service.selectDiagnostics(Machine.AURORA);
+            IAfferFree equipment = IAfferFree.Stub.asInterface(service.onBind(AfferFree.intent()));
+            IAfferFree legacy = IAfferFree.Stub.asInterface(service.onBind(AfferFree.usbIntent()));
+            for (int n = 1; n <= 12; n++) {
+                AuroraStream.Status raw = new AuroraStream.Status(107, 86, 5, n, 80, 255, 0, 255, 1, 0, 0);
+                AuroraReader.Sample sample = AuroraReader.Sample.fromUsb(new AuroraStream.Reading(raw, 61 + n / 5,
+                        SystemClock.elapsedRealtime(), 125, 150, 20 + n, 15, 40, 25));
+                service.publishAurora(sample);
+                Bundle b = equipment.getLatest();
+                assertEquals(AfferFree.AURORA_USB, service.bikeSource());
+                assertEquals(AfferFree.AURORA_USB, b.getString(AfferFree.SOURCE));
+                assertEquals(n, b.getInt(AfferFree.AURORA_COUNT));
+                assertEquals(255, b.getInt(AfferFree.AURORA_KEY_RAW));
+                assertEquals(20 + n, b.getInt(AfferFree.SPEED_RAW));
+                assertEquals(40, b.getInt(AfferFree.TARGET_SPEED_RAW));
+                assertEquals(sample, AuroraReader.Sample.fromBundle(b));
+                for (String key : new String[]{AfferFree.TREAD_LOCKED, AfferFree.SAFETY_KEY,
+                        AfferFree.STOCK_VERSION, AfferFree.SPEED_UNIT_RAW}) assertFalse(b.containsKey(key));
+                assertNull(legacy.getLatest());
+                assertNull(service.tread());
+                b.putLong(AfferFree.RECEIVED_MS, SystemClock.elapsedRealtime() - 800);
+                assertNull(AuroraReader.Sample.fromBundle(b));
+                b = equipment.getLatest();
+                b.putInt(AfferFree.STOCK_VERSION, 3006002);
+                assertNull(AuroraReader.Sample.fromBundle(b));
+                b.putString(AfferFree.SOURCE, AfferFree.AURORA_STOCK);
+                assertNull(AuroraReader.Sample.fromBundle(b));
+                b = equipment.getLatest();
+                b.putInt(AfferFree.AURORA_COUNT, 65536);
+                assertNull(AuroraReader.Sample.fromBundle(b));
+            }
+            assertThrows(IllegalStateException.class, () -> equipment.setSpeed(10));
+            assertThrows(IllegalStateException.class, () -> equipment.setIncline(20));
+            assertThrows(IllegalStateException.class, equipment::stopBelt);
+            assertThrows(IllegalStateException.class, legacy::stopBelt);
+            service.selectDiagnostics(Machine.CAESAR);
+            assertNull(equipment.getLatest());
+            assertNull(service.aurora());
+        } finally {
+            service.onDestroy();
+        }
+    }
+
     @Test public void onlyAnExplicitAuroraPlatformSelectsTreadPlus() {
         for (String value : new String[]{"aurora", " AURORA ", "Aurora-refresh"}) {
             assertEquals(value, Machine.AURORA, Machine.platform(value));

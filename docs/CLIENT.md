@@ -6,7 +6,7 @@ Use the `client` Android library from a service, activity or another process. Th
 
 | Intent | Action | Readings |
 | --- | --- | --- |
-| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData, Bike or Tread+ MetricsService, or Tread+ Affernet telemetry |
+| `AfferFree.intent()` | `org.afferfree.client.EQUIPMENT` | USB, original Bike SensorData, Bike or Tread+ MetricsService, or Tread+ telemetry from Affernet or the G700 USB reader |
 | `AfferFree.usbIntent()` | `org.afferfree.client.USB` | Direct USB only, compatible with 0.2.1 |
 
 Apps already compiled against 0.2.1 keep their USB-only binding. To use SensorData, rebuild with the newer AAR and use `AfferFree.intent()`. If your app requires direct USB, use `usbIntent()` when updating the library.
@@ -142,11 +142,11 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 | Constants | Bundle type | Meaning |
 | --- | --- | --- |
 | `MACHINE` | String | `BIKE`, `BIKE_PLUS`, `FLATIRON`, `TREAD` or `TREAD_PLUS` |
-| `SOURCE` | String | `USB`, `SENSOR_DATA`, `METRICS_SERVICE` or `AURORA_STOCK` |
+| `SOURCE` | String | `USB`, `SENSOR_DATA`, `METRICS_SERVICE`, `AURORA_STOCK` or `AURORA_USB` |
 | `STOCK_VERSION`, `SPEED_UNIT_RAW` | int | Tread+ Affernet version code and unmodified unit field |
-| `CONTROLLER_TIME` | long | Tread+ Affernet source clock. Compare only within one connection. Use `RECEIVED_MS` for age |
-| `SPEED_RAW`, `GRADE_RAW`, `TARGET_SPEED_RAW`, `TARGET_GRADE_RAW` | int | Tread+ Affernet actual values and targets, in tenths |
-| `SPEED_UNIT_CONFIRMED` | boolean | False on Affernet Tread+. True only with a recognized MetricsService speed unit |
+| `CONTROLLER_TIME` | long | Tread+ controller clock. Compare only within one connection. Use `RECEIVED_MS` for age |
+| `SPEED_RAW`, `GRADE_RAW`, `TARGET_SPEED_RAW`, `TARGET_GRADE_RAW` | int | Tread+ Affernet and USB actual values and targets, in tenths |
+| `SPEED_UNIT_CONFIRMED` | boolean | False on Affernet and USB Tread+. True only with a recognized MetricsService speed unit |
 | `METRICS_SPEED`, `METRICS_INCLINE` | double | Tread+ MetricsService current values in the original scale |
 | `METRICS_SPEED_UNIT`, `METRICS_INCLINE_UNIT` | String | Canonical speed unit (`mph`, `km/h`, `m/s`) and grade unit (`%`). Empty when omitted |
 | `METRICS_UPDATES` | long | Complete updates in this Tread+ subscription, including its initial snapshot |
@@ -170,16 +170,17 @@ Use constants from [AfferFree.java](../client/src/main/java/org/afferfree/client
 | `TREAD_LOG_AVAILABLE`, `TREAD_STOP_EVENT` | boolean | Log availability and stop event when reported |
 | `WATCHDOG_MAX_IDLE`, `WATCHDOG_RESETS` | int | Optional maximum idle interval in controller units and reset count |
 
-The SensorData reader collects four sequential measurements on the tested Bike, producing about two complete samples per second. `AfferFree.isFresh(sample)` checks the source and timestamp. The maximum age is 2,500 ms for MetricsService and Tread+, 1,000 ms for SensorData and 500 ms for USB. Lost connections clear snapshots immediately.
+The SensorData reader collects four sequential measurements on the tested Bike, producing about two complete samples per second. `AfferFree.isFresh(sample)` checks the source and timestamp. The maximum age is 2,500 ms for MetricsService and stock Tread+, 1,000 ms for SensorData, 750 ms for Tread+ USB and 500 ms for other USB sources. Lost connections clear snapshots immediately.
 
 Keep the same subscription when the service switches readers. Check `SOURCE` for each sample. MetricsService reports cadence, watts and manual resistance at about one update per second. It supplies no ADC, motor targets or calibration data. Use the matching client library so freshness checks allow for this interval.
 
 For [Tread+](EQUIPMENT.md#tread-aurora), check the equipment service metadata flag `org.afferfree.AURORA_TELEMETRY`. Subscribe to `AfferFree.intent()`. Check `MACHINE=tread_plus` first, then branch on `SOURCE`.
 
+* `aurora_usb` uses the same actual and target fields in tenths. It has no stock version or raw unit flag. `AURORA_SC`, `AURORA_MCB`, `AURORA_STATE`, `AURORA_COUNT`, `MOTOR_RPM`, `AURORA_KEY_RAW`, `AURORA_STOP_RAW`, `PERSON_PRESENT`, `AURORA_WATCHDOG`, `AURORA_WARNING` and `AURORA_FAULTS` are integer diagnostics. The controller clock can repeat while the 16-bit packet counter advances. The legacy USB action excludes Tread+.
 * `aurora_stock` keeps current speed and grade separate from targets. The unit field can default to zero. Label speed as provisional and retain the raw unit code.
 * `metrics_service` carries a complete pair of current readings. `SPEED_MPH` and `GRADE_PERCENT` are present only when their respective units are known. Use `containsKey` before reading them. Omitted units mean the corresponding value is raw. Never apply the Affernet tenths conversion to this source. It supplies no targets, controller clock, safety state or command channel.
 
-Use the console for all Tread+ controls, including stop. Neither source enables commands on the equipment API.
+All three Tread+ sources provide readings on the equipment API. [PIN entry and adjustments](EQUIPMENT.md#local-usb-pin-and-controls) take place on the tablet in the app that owns the USB connection. Use the physical stop for emergencies.
 
 ## Send motor commands with standalone AfferFree
 

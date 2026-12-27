@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.hardware.usb.UsbManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -81,7 +82,10 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private BikeService bike;
     private Machine displayed;
     private boolean bound, sending;
+    private boolean automaticAttachment, suppressThisVisit;
     private String displayedSource;
+    private boolean displayedUsbControls;
+    private AuroraAdjustments.Controls displayedSteps;
     private AuroraReader.Sample displayedAurora;
     private TreadMetrics displayedMetrics;
     private Action selected;
@@ -93,8 +97,17 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private TextView firstLabel, secondLabel, thirdLabel, controller, actionTitle, actionHint;
     private View actions, readings, metricsTitle;
 
+    // A default USB handler can start the dashboard without an explicit visit. Remember the
+    // visit separately from the launch Intent, which Android retains on a return from Recents.
+    static boolean automaticAttachment(Intent intent, Bundle saved) {
+        return UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                && (saved == null || saved.getBoolean("automaticAttachment", true));
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        automaticAttachment = automaticAttachment(getIntent(), saved);
         setContentView(R.layout.dashboard);
         View screen = findViewById(R.id.screen);
         screen.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -106,7 +119,14 @@ public final class Dashboard extends Activity implements ServiceConnection {
         send = findViewById(R.id.send);
         checkCallback = findViewById(R.id.check_callback);
         checkCallback.setOnClickListener(v -> checkCallback());
-        findViewById(R.id.aurora_adjust).setOnClickListener(v -> AuroraAdjustments.show(this));
+        findViewById(R.id.aurora_adjust).setOnClickListener(v -> {
+            if (displayedUsbControls) AuroraAdjustments.showUsb(this);
+            else AuroraAdjustments.show(this);
+        });
+        findViewById(R.id.aurora_slower).setOnClickListener(v -> AuroraAdjustments.speed(this, displayedUsbControls, false));
+        findViewById(R.id.aurora_faster).setOnClickListener(v -> AuroraAdjustments.speed(this, displayedUsbControls, true));
+        findViewById(R.id.aurora_lower).setOnClickListener(v -> AuroraAdjustments.incline(this, displayedUsbControls, false));
+        findViewById(R.id.aurora_higher).setOnClickListener(v -> AuroraAdjustments.incline(this, displayedUsbControls, true));
         value = findViewById(R.id.value);
         range = findViewById(R.id.range);
         state = findViewById(R.id.state);
@@ -139,6 +159,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     @Override protected void onSaveInstanceState(Bundle saved) {
         saved.putString("command", selected.name());
+        saved.putBoolean("automaticAttachment", automaticAttachment);
         super.onSaveInstanceState(saved);
     }
 
@@ -218,17 +239,48 @@ public final class Dashboard extends Activity implements ServiceConnection {
         });
     }
 
+    private void stepButton(int id, boolean enabled) {
+        View button = findViewById(id);
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.5f);
+    }
+
+    private void renderSteps(AuroraAdjustments.Controls steps) {
+        if (steps != null && steps.pinReady()) AuroraAdjustments.promptIfReady(this);
+        if (java.util.Objects.equals(steps, displayedSteps)) return;
+        displayedSteps = steps;
+        int visible = steps == null ? View.GONE : View.VISIBLE;
+        findViewById(R.id.aurora_speed_steps).setVisibility(visible);
+        findViewById(R.id.aurora_incline_steps).setVisibility(visible);
+        stepButton(R.id.aurora_slower, steps != null && steps.slower());
+        stepButton(R.id.aurora_faster, steps != null && steps.faster());
+        stepButton(R.id.aurora_lower, steps != null && steps.lower());
+        stepButton(R.id.aurora_higher, steps != null && steps.higher());
+    }
+
     private void configure(Machine machine, String source) {
         boolean metricsTread = machine == Machine.AURORA && AfferFree.METRICS_SERVICE.equals(source);
-        boolean liveAurora = metricsTread || AfferFree.AURORA_STOCK.equals(source);
         boolean readOnly = machine == Machine.FLATIRON || machine == Machine.AURORA
                 || (machine == Machine.TREAD && bike != null && bike.readOnlyTread());
-        if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly) return;
+        boolean direct = machine == Machine.AURORA && AfferFree.AURORA_USB.equals(source);
+        boolean stock = machine == Machine.AURORA && AfferFree.AURORA_STOCK.equals(source);
+        boolean liveAurora = metricsTread || direct || stock;
+        AuroraAdjustments.Controls steps = direct || stock ? AuroraAdjustments.controls(direct) : null;
+        boolean localSteps = steps != null;
+        boolean availabilityChanged = (displayedSteps != null) != localSteps;
+        if (displayedSteps != null && (!localSteps || direct != displayedUsbControls
+                || (displayedSteps.pinReady() && !steps.pinReady()))) AuroraAdjustments.dismiss(this);
+        renderSteps(steps);
+        boolean usbControls = direct && steps != null;
+        if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly
+                && !availabilityChanged && usbControls == displayedUsbControls) return;
         if (callbackCheck != null) callbackCheck.cancel(true);
         displayedReadOnly = readOnly;
-        checkCallback.setVisibility(ControllerProbe.action(machine) == null ? View.GONE : View.VISIBLE);
+        checkCallback.setVisibility(ControllerProbe.action(machine) == null || AfferFree.AURORA_USB.equals(source)
+                ? View.GONE : View.VISIBLE);
         checkCallback.setEnabled(true);
-        boolean localSteps = AfferFree.AURORA_STOCK.equals(source) && AuroraAdjustments.supported();
+        displayedUsbControls = usbControls;
+        ((Button) findViewById(R.id.aurora_adjust)).setText(usbControls ? R.string.aurora_pin : R.string.aurora_adjust);
         findViewById(R.id.aurora_adjust).setVisibility(localSteps ? View.VISIBLE : View.GONE);
         displayed = machine;
         displayedSource = source;
@@ -268,7 +320,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         });
         actions.setVisibility(controls ? View.VISIBLE : View.GONE);
         actionHint.setVisibility(controls ? View.GONE : View.VISIBLE);
-        actionHint.setText(localSteps ? R.string.aurora_step_hint : machine == Machine.AURORA ? R.string.aurora_hint
+        actionHint.setText(usbControls ? R.string.aurora_pin_hint : localSteps ? R.string.aurora_step_hint
+                : machine == Machine.AURORA ? R.string.aurora_hint
                 : machine.diagnosticsOnly() ? R.string.diagnostic_hint
                 : readOnly ? R.string.reader_hint : machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
     }
@@ -300,7 +353,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
         displayedAurora = aurora;
         displayedMetrics = metrics;
         FlatironSession.Status flat = machine == Machine.FLATIRON && bike != null ? bike.flatiron() : null;
-        String source = metrics != null ? AfferFree.METRICS_SERVICE : aurora != null ? AfferFree.AURORA_STOCK
+        String source = metrics != null ? AfferFree.METRICS_SERVICE : aurora != null ? aurora.source()
                 : machine == Machine.BIKE && bike != null ? bike.bikeSource() : AfferFree.USB;
         configure(machine, source);
         boolean live = s != null || t != null || v != null || flat != null || aurora != null || metrics != null;
@@ -323,6 +376,11 @@ public final class Dashboard extends Activity implements ServiceConnection {
             watts.setText(decimal(frame.speed()));
             rpm.setText(decimal(frame.grade()));
             resistance.setText(decimal(frame.targetSpeed()));
+            if (aurora.usb() != null) {
+                hint.setText(getString(R.string.aurora_usb, decimal(frame.targetGrade())));
+                details.setText(aurora.summary());
+                return;
+            }
             hint.setText(R.string.aurora_live);
             details.setText(getString(R.string.aurora_details, decimal(frame.targetGrade()),
                     frame.speed(), frame.grade(), frame.unit(), frame.version()));
@@ -377,8 +435,16 @@ public final class Dashboard extends Activity implements ServiceConnection {
         }
     }
 
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // A user leaving and returning counts as an explicit visit. A service rebind, screen
+        // rotation or display sleep during the automatic entry does not.
+        automaticAttachment = false;
+    }
+
     @Override protected void onStart() {
         super.onStart();
+        suppressThisVisit = automaticAttachment;
         BikeService.start(this);
         bound = bindService(new Intent(this, BikeService.class), this, BIND_AUTO_CREATE);
         refresh.run();
@@ -386,11 +452,14 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     @Override public void onServiceConnected(ComponentName name, IBinder service) {
         bike = (BikeService) ((BikeBinder) service).bike;
+        if (!suppressThisVisit) bike.dashboard(true);
     }
 
     @Override public void onServiceDisconnected(ComponentName name) { bike = null; }
 
     @Override protected void onStop() {
+        AuroraAdjustments.dismiss(this);
+        if (bike != null) bike.dashboard(false);
         ui.removeCallbacks(refresh);
         if (callbackCheck != null) callbackCheck.cancel(true);
         displayed = null;
