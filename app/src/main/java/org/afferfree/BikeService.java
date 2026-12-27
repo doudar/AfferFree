@@ -141,6 +141,12 @@ public final class BikeService extends Service implements BikeBinder.Controller,
         if (auroraUsb != null && auroraUsb.foreground(shown)) {
             // Bring forward only a pending retry. A running read still owns its next tick.
             io.execute(() -> {
+                if (!stopped && machine == Machine.AURORA && direct == null
+                        && (aurora != null || metrics != null || tryTreadMetrics || stockAfterUsb)
+                        && auroraUsb.canReplaceFallback(manager)) {
+                    if (aurora != null || metrics != null) disconnect();
+                    tryTreadMetrics = stockAfterUsb = false;
+                }
                 synchronized (this) {
                     if (wake != null && wake.cancel(false)) schedule(0);
                 }

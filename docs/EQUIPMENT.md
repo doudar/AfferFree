@@ -88,6 +88,9 @@ On Android, the service checks `Settings.Global["peloton_platform"]` before sele
 Aurora G700 with a single matching FTDI adapter (`0403:6015`), Android may ask
 for USB access. A foreground launch starts setup automatically. Boot, a report
 and an equipment API subscription cannot initiate a takeover.
+A dashboard opened automatically by cable attachment also stays passive.
+If you deny USB access, leave the app and reopen it to allow a new prompt.
+The same visit never prompts repeatedly for the same adapter.
 
 On Affernet 3.6.2 the app requests a stop of the stock service. Android 13 and
 earlier also allow a background process cleanup request. Bound system clients

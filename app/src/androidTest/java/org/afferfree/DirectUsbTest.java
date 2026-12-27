@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.hardware.usb.UsbManager;
+import android.os.Bundle;
 import android.os.IBinder;
 
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -15,6 +17,18 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class DirectUsbTest {
+    @Test public void usbAttachmentSuppressesOnlyTheAutomaticVisit() {
+        Intent attached = new Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        assertTrue(Dashboard.automaticAttachment(attached, null));
+        Bundle state = new Bundle();
+        state.putBoolean("automaticAttachment", true);
+        assertTrue(Dashboard.automaticAttachment(attached, state));
+        state.putBoolean("automaticAttachment", false);
+        assertFalse(Dashboard.automaticAttachment(attached, state));
+        assertFalse(Dashboard.automaticAttachment(attached.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY), null));
+        assertFalse(Dashboard.automaticAttachment(new Intent(Intent.ACTION_MAIN), null));
+    }
+
     @Test public void newClientsAndExistingUsbOnlyClientsKeepDistinctBindings() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Intent client = AfferFree.intent();

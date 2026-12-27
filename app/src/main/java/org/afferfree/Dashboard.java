@@ -82,6 +82,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private BikeService bike;
     private Machine displayed;
     private boolean bound, sending;
+    private boolean automaticAttachment, suppressThisVisit;
     private String displayedSource;
     private boolean displayedUsbControls;
     private AuroraAdjustments.Controls displayedSteps;
@@ -96,8 +97,17 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private TextView firstLabel, secondLabel, thirdLabel, controller, actionTitle, actionHint;
     private View actions, readings, metricsTitle;
 
+    // A default USB handler can start the dashboard without an explicit visit. Remember the
+    // visit separately from the launch Intent, which Android retains on a return from Recents.
+    static boolean automaticAttachment(Intent intent, Bundle saved) {
+        return UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+                && (saved == null || saved.getBoolean("automaticAttachment", true));
+    }
+
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        automaticAttachment = automaticAttachment(getIntent(), saved);
         setContentView(R.layout.dashboard);
         View screen = findViewById(R.id.screen);
         screen.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -149,6 +159,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     @Override protected void onSaveInstanceState(Bundle saved) {
         saved.putString("command", selected.name());
+        saved.putBoolean("automaticAttachment", automaticAttachment);
         super.onSaveInstanceState(saved);
     }
 
@@ -424,8 +435,16 @@ public final class Dashboard extends Activity implements ServiceConnection {
         }
     }
 
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // A user leaving and returning counts as an explicit visit. A service rebind, screen
+        // rotation or display sleep during the automatic entry does not.
+        automaticAttachment = false;
+    }
+
     @Override protected void onStart() {
         super.onStart();
+        suppressThisVisit = automaticAttachment;
         BikeService.start(this);
         bound = bindService(new Intent(this, BikeService.class), this, BIND_AUTO_CREATE);
         refresh.run();
@@ -433,8 +452,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     @Override public void onServiceConnected(ComponentName name, IBinder service) {
         bike = (BikeService) ((BikeBinder) service).bike;
-        // A default USB handler can launch on cable attachment without a user opening the dashboard.
-        if (!UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(getIntent().getAction())) bike.dashboard(true);
+        if (!suppressThisVisit) bike.dashboard(true);
     }
 
     @Override public void onServiceDisconnected(ComponentName name) { bike = null; }
