@@ -84,6 +84,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private boolean bound, sending;
     private String displayedSource;
     private boolean displayedUsbControls;
+    private AuroraAdjustments.Controls displayedSteps;
     private AuroraReader.Sample displayedAurora;
     private TreadMetrics displayedMetrics;
     private Action selected;
@@ -112,6 +113,10 @@ public final class Dashboard extends Activity implements ServiceConnection {
             if (displayedUsbControls) AuroraAdjustments.showUsb(this);
             else AuroraAdjustments.show(this);
         });
+        findViewById(R.id.aurora_slower).setOnClickListener(v -> AuroraAdjustments.speed(this, displayedUsbControls, false));
+        findViewById(R.id.aurora_faster).setOnClickListener(v -> AuroraAdjustments.speed(this, displayedUsbControls, true));
+        findViewById(R.id.aurora_lower).setOnClickListener(v -> AuroraAdjustments.incline(this, displayedUsbControls, false));
+        findViewById(R.id.aurora_higher).setOnClickListener(v -> AuroraAdjustments.incline(this, displayedUsbControls, true));
         value = findViewById(R.id.value);
         range = findViewById(R.id.range);
         state = findViewById(R.id.state);
@@ -223,21 +228,47 @@ public final class Dashboard extends Activity implements ServiceConnection {
         });
     }
 
+    private void stepButton(int id, boolean enabled) {
+        View button = findViewById(id);
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.5f);
+    }
+
+    private void renderSteps(AuroraAdjustments.Controls steps) {
+        if (steps != null && steps.pinReady()) AuroraAdjustments.promptIfReady(this);
+        if (java.util.Objects.equals(steps, displayedSteps)) return;
+        displayedSteps = steps;
+        int visible = steps == null ? View.GONE : View.VISIBLE;
+        findViewById(R.id.aurora_speed_steps).setVisibility(visible);
+        findViewById(R.id.aurora_incline_steps).setVisibility(visible);
+        stepButton(R.id.aurora_slower, steps != null && steps.slower());
+        stepButton(R.id.aurora_faster, steps != null && steps.faster());
+        stepButton(R.id.aurora_lower, steps != null && steps.lower());
+        stepButton(R.id.aurora_higher, steps != null && steps.higher());
+    }
+
     private void configure(Machine machine, String source) {
         boolean metricsTread = machine == Machine.AURORA && AfferFree.METRICS_SERVICE.equals(source);
-        boolean liveAurora = metricsTread || AfferFree.AURORA_STOCK.equals(source) || AfferFree.AURORA_USB.equals(source);
         boolean readOnly = machine == Machine.FLATIRON || machine == Machine.AURORA
                 || (machine == Machine.TREAD && bike != null && bike.readOnlyTread());
-        boolean usbControls = AfferFree.AURORA_USB.equals(source) && AuroraAdjustments.usbSupported();
+        boolean direct = machine == Machine.AURORA && AfferFree.AURORA_USB.equals(source);
+        boolean stock = machine == Machine.AURORA && AfferFree.AURORA_STOCK.equals(source);
+        boolean liveAurora = metricsTread || direct || stock;
+        AuroraAdjustments.Controls steps = direct || stock ? AuroraAdjustments.controls(direct) : null;
+        boolean localSteps = steps != null;
+        boolean availabilityChanged = (displayedSteps != null) != localSteps;
+        if (displayedSteps != null && (!localSteps || direct != displayedUsbControls
+                || (displayedSteps.pinReady() && !steps.pinReady()))) AuroraAdjustments.dismiss(this);
+        renderSteps(steps);
+        boolean usbControls = direct && steps != null;
         if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly
-                && usbControls == displayedUsbControls) return;
+                && !availabilityChanged && usbControls == displayedUsbControls) return;
         if (callbackCheck != null) callbackCheck.cancel(true);
         displayedReadOnly = readOnly;
         checkCallback.setVisibility(ControllerProbe.action(machine) == null || AfferFree.AURORA_USB.equals(source)
                 ? View.GONE : View.VISIBLE);
         checkCallback.setEnabled(true);
         displayedUsbControls = usbControls;
-        boolean localSteps = usbControls || (AfferFree.AURORA_STOCK.equals(source) && AuroraAdjustments.supported());
         ((Button) findViewById(R.id.aurora_adjust)).setText(usbControls ? R.string.aurora_pin : R.string.aurora_adjust);
         findViewById(R.id.aurora_adjust).setVisibility(localSteps ? View.VISIBLE : View.GONE);
         displayed = machine;
@@ -409,6 +440,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     @Override public void onServiceDisconnected(ComponentName name) { bike = null; }
 
     @Override protected void onStop() {
+        AuroraAdjustments.dismiss(this);
         if (bike != null) bike.dashboard(false);
         ui.removeCallbacks(refresh);
         if (callbackCheck != null) callbackCheck.cancel(true);

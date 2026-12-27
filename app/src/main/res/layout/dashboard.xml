@@ -15,10 +15,22 @@
             <LinearLayout style="@style/Column">
                 <TextView style="@style/Reading" android:id="@+id/watts" android:textColor="#C2F861"/>
                 <TextView style="@style/Label" android:id="@+id/first_label" android:text="@string/power"/>
+                <LinearLayout style="@style/AuroraSteps" android:id="@+id/aurora_speed_steps">
+                    <Button style="@style/AuroraStep" android:id="@+id/aurora_slower"
+                        android:contentDescription="@string/aurora_slower_label" android:text="@string/aurora_slower"/>
+                    <Button style="@style/AuroraStep" android:id="@+id/aurora_faster"
+                        android:contentDescription="@string/aurora_faster_label" android:text="@string/aurora_faster"/>
+                </LinearLayout>
             </LinearLayout>
             <LinearLayout style="@style/Column">
                 <TextView style="@style/Reading" android:id="@+id/rpm" />
                 <TextView style="@style/Label" android:id="@+id/second_label" android:text="@string/rpm"/>
+                <LinearLayout style="@style/AuroraSteps" android:id="@+id/aurora_incline_steps">
+                    <Button style="@style/AuroraStep" android:id="@+id/aurora_lower"
+                        android:contentDescription="@string/aurora_lower_label" android:text="@string/aurora_lower"/>
+                    <Button style="@style/AuroraStep" android:id="@+id/aurora_higher"
+                        android:contentDescription="@string/aurora_higher_label" android:text="@string/aurora_higher"/>
+                </LinearLayout>
             </LinearLayout>
             <LinearLayout style="@style/Column">
                 <TextView style="@style/Reading" android:id="@+id/resistance" />
