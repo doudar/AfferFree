@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.hardware.usb.UsbManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -220,13 +221,14 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     private void configure(Machine machine, String source) {
         boolean metricsTread = machine == Machine.AURORA && AfferFree.METRICS_SERVICE.equals(source);
-        boolean liveAurora = metricsTread || AfferFree.AURORA_STOCK.equals(source);
+        boolean liveAurora = metricsTread || AfferFree.AURORA_STOCK.equals(source) || AfferFree.AURORA_USB.equals(source);
         boolean readOnly = machine == Machine.FLATIRON || machine == Machine.AURORA
                 || (machine == Machine.TREAD && bike != null && bike.readOnlyTread());
         if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly) return;
         if (callbackCheck != null) callbackCheck.cancel(true);
         displayedReadOnly = readOnly;
-        checkCallback.setVisibility(ControllerProbe.action(machine) == null ? View.GONE : View.VISIBLE);
+        checkCallback.setVisibility(ControllerProbe.action(machine) == null || AfferFree.AURORA_USB.equals(source)
+                ? View.GONE : View.VISIBLE);
         checkCallback.setEnabled(true);
         boolean localSteps = AfferFree.AURORA_STOCK.equals(source) && AuroraAdjustments.supported();
         findViewById(R.id.aurora_adjust).setVisibility(localSteps ? View.VISIBLE : View.GONE);
@@ -300,7 +302,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
         displayedAurora = aurora;
         displayedMetrics = metrics;
         FlatironSession.Status flat = machine == Machine.FLATIRON && bike != null ? bike.flatiron() : null;
-        String source = metrics != null ? AfferFree.METRICS_SERVICE : aurora != null ? AfferFree.AURORA_STOCK
+        String source = metrics != null ? AfferFree.METRICS_SERVICE : aurora != null ? aurora.source()
                 : machine == Machine.BIKE && bike != null ? bike.bikeSource() : AfferFree.USB;
         configure(machine, source);
         boolean live = s != null || t != null || v != null || flat != null || aurora != null || metrics != null;
@@ -323,6 +325,11 @@ public final class Dashboard extends Activity implements ServiceConnection {
             watts.setText(decimal(frame.speed()));
             rpm.setText(decimal(frame.grade()));
             resistance.setText(decimal(frame.targetSpeed()));
+            if (aurora.usb() != null) {
+                hint.setText(getString(R.string.aurora_usb, decimal(frame.targetGrade())));
+                details.setText(aurora.summary());
+                return;
+            }
             hint.setText(R.string.aurora_live);
             details.setText(getString(R.string.aurora_details, decimal(frame.targetGrade()),
                     frame.speed(), frame.grade(), frame.unit(), frame.version()));
@@ -386,11 +393,14 @@ public final class Dashboard extends Activity implements ServiceConnection {
 
     @Override public void onServiceConnected(ComponentName name, IBinder service) {
         bike = (BikeService) ((BikeBinder) service).bike;
+        // A default USB handler can launch on cable attachment without a user opening the dashboard.
+        if (!UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(getIntent().getAction())) bike.dashboard(true);
     }
 
     @Override public void onServiceDisconnected(ComponentName name) { bike = null; }
 
     @Override protected void onStop() {
+        if (bike != null) bike.dashboard(false);
         ui.removeCallbacks(refresh);
         if (callbackCheck != null) callbackCheck.cancel(true);
         displayed = null;
