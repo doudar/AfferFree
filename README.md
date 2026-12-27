@@ -11,7 +11,7 @@ AfferFree is an MIT-licensed Android service for Peloton Bike, Bike+, Tread and 
 | Tread (Prism) | Speed, incline, targets, safety key, presence, lock status when known | Guarded speed and incline targets on 2.50 and 2.74, belt stop | USB `317e:a004` |
 | Tread (Prism L/B) | Experimental speed, incline and safety telemetry | None | USB `317e:a00e` or `317e:a00f` |
 | FlatIron | Experimental cadence, watts, estimated resistance, brake position and state | None | FTDI USB `317e:a00b` |
-| Tread+ (Aurora) | [Experimental speed and incline](docs/EQUIPMENT.md#tread-aurora) | [Local steps on supported consoles](docs/EQUIPMENT.md#local-adjustments-on-supported-consoles) | G700 USB, Affernet or MetricsService |
+| Tread+ (Aurora) | [Experimental speed and incline](docs/EQUIPMENT.md#tread-aurora) | [Local USB PIN and controls](docs/EQUIPMENT.md#local-usb-pin-and-controls), [stock adjustments](docs/EQUIPMENT.md#local-adjustments-on-supported-consoles) | G700 USB, Affernet or MetricsService |
 | Row (Caesar), Phoenix | [Diagnostics only](docs/EQUIPMENT.md#stock-callback-checks) | None | Platform, `317e:a006` or `317e:a00d` |
 
 **Hardware status** — Experimental. A separate Android app received [live SensorData readings on a stationary original Bike](docs/EQUIPMENT.md#hardware-verification). A [Bike+ tester](https://github.com/doudar/AfferFree/issues/1) reported working USB telemetry. Original Bike readings under load, the FTDI adapter and physical Tread operation still need verification. Tread+ (Aurora) uses a different controller.

@@ -27,6 +27,8 @@
     <string name="speed_target">Target · mph</string>
     <string name="aurora_details">Grade target  %1$s%%\nRaw speed  %2$d     •     Raw grade  %3$d\nUnit code  %4$d     •     Affernet  %5$d</string>
     <string name="aurora_adjust">Adjust speed or incline</string>
+    <string name="aurora_pin">Tread+ PIN and controls</string>
+    <string name="aurora_pin_hint">Stop the belt before entering your local PIN. Adjust speed or incline during a steady run with the safety key inserted. Use the physical stop for emergencies.</string>
     <string name="aurora_step_hint">Only during a steady run with a verified unlock, safety key and runner. Use the console to start and stop.</string>
     <string name="aurora_hint">Keep the belt stopped during setup. The first USB takeover can request a stop. Use the physical stop for emergencies.</string>
     <string name="controller_details">AfferFree %1$s · %2$s · API %3$d\nAffernet %4$s\n%5$s\nMetricsService %6$s · %7$s\nUSB access for AfferFree\n%8$s</string>

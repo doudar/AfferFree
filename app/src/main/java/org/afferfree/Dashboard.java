@@ -83,6 +83,7 @@ public final class Dashboard extends Activity implements ServiceConnection {
     private Machine displayed;
     private boolean bound, sending;
     private String displayedSource;
+    private boolean displayedUsbControls;
     private AuroraReader.Sample displayedAurora;
     private TreadMetrics displayedMetrics;
     private Action selected;
@@ -107,7 +108,10 @@ public final class Dashboard extends Activity implements ServiceConnection {
         send = findViewById(R.id.send);
         checkCallback = findViewById(R.id.check_callback);
         checkCallback.setOnClickListener(v -> checkCallback());
-        findViewById(R.id.aurora_adjust).setOnClickListener(v -> AuroraAdjustments.show(this));
+        findViewById(R.id.aurora_adjust).setOnClickListener(v -> {
+            if (displayedUsbControls) AuroraAdjustments.showUsb(this);
+            else AuroraAdjustments.show(this);
+        });
         value = findViewById(R.id.value);
         range = findViewById(R.id.range);
         state = findViewById(R.id.state);
@@ -224,13 +228,17 @@ public final class Dashboard extends Activity implements ServiceConnection {
         boolean liveAurora = metricsTread || AfferFree.AURORA_STOCK.equals(source) || AfferFree.AURORA_USB.equals(source);
         boolean readOnly = machine == Machine.FLATIRON || machine == Machine.AURORA
                 || (machine == Machine.TREAD && bike != null && bike.readOnlyTread());
-        if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly) return;
+        boolean usbControls = AfferFree.AURORA_USB.equals(source) && AuroraAdjustments.usbSupported();
+        if (displayed == machine && source.equals(displayedSource) && readOnly == displayedReadOnly
+                && usbControls == displayedUsbControls) return;
         if (callbackCheck != null) callbackCheck.cancel(true);
         displayedReadOnly = readOnly;
         checkCallback.setVisibility(ControllerProbe.action(machine) == null || AfferFree.AURORA_USB.equals(source)
                 ? View.GONE : View.VISIBLE);
         checkCallback.setEnabled(true);
-        boolean localSteps = AfferFree.AURORA_STOCK.equals(source) && AuroraAdjustments.supported();
+        displayedUsbControls = usbControls;
+        boolean localSteps = usbControls || (AfferFree.AURORA_STOCK.equals(source) && AuroraAdjustments.supported());
+        ((Button) findViewById(R.id.aurora_adjust)).setText(usbControls ? R.string.aurora_pin : R.string.aurora_adjust);
         findViewById(R.id.aurora_adjust).setVisibility(localSteps ? View.VISIBLE : View.GONE);
         displayed = machine;
         displayedSource = source;
@@ -270,7 +278,8 @@ public final class Dashboard extends Activity implements ServiceConnection {
         });
         actions.setVisibility(controls ? View.VISIBLE : View.GONE);
         actionHint.setVisibility(controls ? View.GONE : View.VISIBLE);
-        actionHint.setText(localSteps ? R.string.aurora_step_hint : machine == Machine.AURORA ? R.string.aurora_hint
+        actionHint.setText(usbControls ? R.string.aurora_pin_hint : localSteps ? R.string.aurora_step_hint
+                : machine == Machine.AURORA ? R.string.aurora_hint
                 : machine.diagnosticsOnly() ? R.string.diagnostic_hint
                 : readOnly ? R.string.reader_hint : machine == Machine.BIKE ? R.string.manual_hint : R.string.waiting_hint);
     }

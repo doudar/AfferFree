@@ -180,7 +180,7 @@ For [Tread+](EQUIPMENT.md#tread-aurora), check the equipment service metadata fl
 * `aurora_stock` keeps current speed and grade separate from targets. The unit field can default to zero. Label speed as provisional and retain the raw unit code.
 * `metrics_service` carries a complete pair of current readings. `SPEED_MPH` and `GRADE_PERCENT` are present only when their respective units are known. Use `containsKey` before reading them. Omitted units mean the corresponding value is raw. Never apply the Affernet tenths conversion to this source. It supplies no targets, controller clock, safety state or command channel.
 
-Use the console for all Tread+ controls, including stop. All three sources are read-only on the equipment API.
+All three Tread+ sources provide readings on the equipment API. [PIN entry and adjustments](EQUIPMENT.md#local-usb-pin-and-controls) take place on the tablet in the app that owns the USB connection. Use the physical stop for emergencies.
 
 ## Send motor commands with standalone AfferFree
 
