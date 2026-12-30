@@ -363,7 +363,11 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             } else if (metrics != null) {
                 // Wait for an actual callback, waking at least once a second to check USB.
                 MetricsLink.Sample sample = metrics.next();
-                if (sample != null && !stopped) publishBike(sample.status, sample.received);
+                if (sample != null && !stopped) {
+                    // A complete Bike reading cancels the pending stop, even if this stream later stalls.
+                    if (received < 0 && stock != null) stock.close();
+                    publishBike(sample.status, sample.received);
+                }
                 delay = 0;
             } else if (serialBike != null || sensorData != null) {
                 awaitingSensor = sensorData != null;
@@ -388,12 +392,9 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             Thread.currentThread().interrupt();
             disconnect();
         } catch (IOException | RuntimeException e) {
-            boolean retryWithoutStock = false;
-            if (awaitingSensor && !stopped) {
-                if (stock != null && stock.missedReading()) {
-                    retryMs = 1000;
-                    retryWithoutStock = true;
-                } else if (sensorData != null && sensorData.canRetry(e)) {
+            if (awaitingSensor && metrics == null && !stopped) {
+                if (stock != null) stock.missedReading();
+                if (sensorData != null && sensorData.canRetry(e)) {
                     // Retry on the next tick without closing the binding or notifying clients of a loss.
                     delay = V1.INTERVAL_MS;
                     return;
@@ -402,14 +403,16 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 releaseStock();
             }
             // Space out attempts to claim a busy USB interface or serial service.
-            tryMetrics = internalBike() && metrics == null && !retryWithoutStock
-                    && (stock == null || !stock.awaitingRetry());
+            tryMetrics = internalBike() && metrics == null && (stock == null || !stock.awaitingRetry());
             // Close the stock subscription before attempting the fallback. Back off only
             // after both readers have failed, then retry in the original order.
             tryTreadMetrics = machine == Machine.AURORA && aurora != null && !platformChanged;
             stockAfterUsb = direct != null && !platformChanged;
             if (tryTreadMetrics || stockAfterUsb) {
                 delay = 0;
+            } else if (stock != null && stock.stopPending()) {
+                // Don't accumulate backoff on either side of this one-time, five-second probe.
+                delay = 1000;
             } else if (machine == Machine.PLUS || machine == Machine.FLATIRON || machine == Machine.AURORA || internalBike()) {
                 delay = retryMs;
                 retryMs = Math.min(machine == Machine.AURORA ? 30000 : 8000, retryMs * 2);
@@ -457,26 +460,15 @@ public final class BikeService extends Service implements BikeBinder.Controller,
                 main.post(() -> foreground(false));
                 return false;
             }
-            // Recheck USB, platform and unlock before each handoff. After a MetricsService
-            // failure the next attempt starts at SensorData again, with the normal backoff.
-            if (fallback && MetricsLink.available(this)) {
-                // Keep the closed owner as a record of the one stop attempt for this session.
-                if (stock != null) stock.close();
-                trace.stage("metrics-bind");
-                message = "Waiting for Bike MetricsService";
-                metrics = new MetricsLink(getApplicationContext());
-                if (stopped) return false;
-                metrics.connect();
-                return true;
+            MetricsLink workout = null;
+            if (fallback) {
+                try {
+                    if (MetricsLink.available(this)) workout = new MetricsLink(getApplicationContext());
+                } catch (SecurityException denied) {
+                    // A blocked package lookup also makes workout readings unavailable.
+                }
             }
-            trace.openingSensorData();
-            if (!SensorDataLink.available(this, sensorMode)) throw new IOException("Bike SensorData unavailable");
-            message = "Connecting to Bike SensorData";
-            // The I/O executor can finish unbinding just after the service is destroyed.
-            sensorData = new SensorDataLink(getApplicationContext());
-            if (stopped) return false;
-            sensorData.connect();
-            return true;
+            return openBikeReader(workout);
         }
         if (device == null) {
             trace.stage("no-device");
@@ -522,6 +514,33 @@ public final class BikeService extends Service implements BikeBinder.Controller,
             }
             default -> throw new IOException("Unsupported equipment");
         }
+        return true;
+    }
+
+    /** Called on the I/O thread after rechecking USB, platform and user unlock for each handoff. */
+    boolean openBikeReader(MetricsLink fallback) throws IOException {
+        if (stopped || platformChanged) return false;
+        if (fallback != null) {
+            // Keep Affernet running while checking for Peloton's workout readings.
+            trace.stage("metrics-bind");
+            message = "Waiting for Bike MetricsService";
+            metrics = fallback;
+            if (stopped) return false;
+            metrics.connect();
+            return true;
+        }
+        // Only a live binding with two misses and no usable workout readings can request a stop.
+        if (stock != null && stock.stopAfterMetricsFailure()) {
+            retryMs = 1000;
+            return false; // Give the serial port a second before retrying SensorData.
+        }
+        trace.openingSensorData();
+        if (!SensorDataLink.available(this, sensorMode)) throw new IOException("Bike SensorData unavailable");
+        message = "Connecting to Bike SensorData";
+        // The I/O executor can finish unbinding just after the service is destroyed.
+        sensorData = new SensorDataLink(getApplicationContext());
+        if (stopped) return false;
+        sensorData.connect();
         return true;
     }
 

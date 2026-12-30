@@ -159,7 +159,7 @@ The cross-app test binds to the real exported service from a separate process an
 
 ### Original Bike hardware check
 
-On an idle original Bike with the serial port available, install the matching service APK and the separate client test APK. Run this bounded check with the tablet's ADB identifier. The check subscribes through both actions, validates the readings and snapshots between callbacks, and verifies that USB-only clients receive no SensorData. The service can bind to Affernet and ask Android to stop it after repeated failed readings. The check issues no motor commands.
+On an idle original Bike with the serial port available, install the matching service APK and the separate client test APK. Run this bounded check with the tablet's ADB identifier. The check subscribes through both actions, validates the readings and snapshots between callbacks, and verifies that USB-only clients receive no SensorData. After repeated serial failures, the service tries MetricsService before asking Android to stop Affernet. The check issues no motor commands.
 
 ```powershell
 adb -s DEVICE shell am instrument -w -e class org.afferfree.client.test.OriginalBikeLiveTest -e liveOriginalBike true org.afferfree.client.test/androidx.test.runner.AndroidJUnitRunner

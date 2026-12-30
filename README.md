@@ -36,7 +36,7 @@ Launch once after installation so Android can deliver boot broadcasts. Closing t
 
 On an original Bike tablet, leave SensorData installed and unlock the tablet. AfferFree selects it automatically when there is no selected USB controller. On a shared G700 tablet with no platform setting, AfferFree needs a complete Bike reading before it identifies the machine. This fallback leaves Affernet alone.
 
-**Only one reader can hold the built-in serial port.** Close other apps using the sensors. If two consecutive reads fail while AfferFree holds the passive binding, it releases the binding and asks Android once to stop the Affernet service. Other clients can keep it running.
+**Only one reader can hold the built-in serial port.** After two consecutive failed reads, AfferFree tries Peloton’s read-only MetricsService so both apps can show the ride. If no complete reading is available and AfferFree still holds a passive binding to Affernet, it releases the binding and asks Android once to stop Affernet before retrying SensorData. Other clients can keep Affernet running.
 
 For USB, attach one supported controller and grant access when prompted. For a dedicated original Bike FTDI adapter, choose AfferFree from Android's USB chooser. A conflicting platform or diagnostic controller prevents the adapter from opening. Access may need to be granted again after unplugging.
 

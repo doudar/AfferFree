@@ -73,7 +73,10 @@ public class PassiveBikeBindingTest {
         try (PassiveBikeBinding stock = new PassiveBikeBinding(context)) {
             assertTrue(stock.bind());
             for (int i = 0; i < 5; i++) {
-                assertFalse(stock.missedReading());
+                stock.missedReading();
+                assertTrue(stock.awaitingRetry());
+                assertFalse(stock.stopPending());
+                assertFalse(stock.stopAfterMetricsFailure());
                 stock.receivedReading();
             }
             assertEquals(Arrays.asList("bind"), context.events);
@@ -81,14 +84,19 @@ public class PassiveBikeBindingTest {
         assertEquals(Arrays.asList("bind", "unbind"), context.events);
     }
 
-    @Test public void successiveMissesReleaseBeforeExactlyOneStopEvenIfDenied() {
+    @Test public void successiveMissesDeferOneStopUntilMetricsFailureEvenIfDenied() {
         for (Mode mode : new Mode[]{Mode.CONNECTED, Mode.STOP_DENIED}) {
             Fake context = new Fake(mode);
             try (PassiveBikeBinding stock = new PassiveBikeBinding(context)) {
                 assertTrue(stock.bind());
-                assertFalse(stock.missedReading());
-                assertTrue(stock.missedReading());
-                for (int i = 0; i < 5; i++) assertFalse(stock.missedReading());
+                stock.missedReading();
+                stock.missedReading();
+                assertFalse(stock.awaitingRetry());
+                assertTrue(stock.stopPending());
+                assertEquals(Arrays.asList("bind"), context.events);
+                assertTrue(stock.stopAfterMetricsFailure());
+                assertFalse(stock.stopPending());
+                for (int i = 0; i < 5; i++) assertFalse(stock.stopAfterMetricsFailure());
             }
             assertEquals(Arrays.asList("bind", "unbind", "stop"), context.events);
         }
@@ -99,9 +107,10 @@ public class PassiveBikeBindingTest {
             Fake context = new Fake(mode);
             try (PassiveBikeBinding stock = new PassiveBikeBinding(context)) {
                 assertEquals(mode == Mode.CONNECTED, stock.bind());
-                assertFalse(stock.missedReading());
+                stock.missedReading();
+                stock.missedReading();
                 if (mode == Mode.CONNECTED) context.connection.onBindingDied(Fake.STOCK);
-                assertFalse(stock.missedReading());
+                assertFalse(stock.stopAfterMetricsFailure());
                 assertEquals(Arrays.asList("bind", "unbind"), context.events);
             }
         }
