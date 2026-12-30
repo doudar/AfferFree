@@ -101,13 +101,10 @@ public class SensorDataRecoveryTest {
             assertEquals(1, ride.sensor.releases);
             assertTrue(ride.metricsNext());
             assertEquals(Machine.NONE, ride.service.machine());
-            // Substitute the package-scoped connection that discovery would open on a G700.
-            MetricsLink link = new MetricsLink(app);
-            link.connect();
+            assertTrue(ride.service.openBikeReader(new MetricsLink(app)));
             long start = SystemClock.elapsedRealtime();
             app.publish(MetricsLinkTest.event(187.25, 78, 39.0));
             long end = SystemClock.elapsedRealtime();
-            ride.set("metrics", link);
             Bundle frame = ride.next();
             long received = frame.getLong(AfferFree.RECEIVED_MS);
             assertTrue(received >= start && received <= end);
@@ -178,7 +175,7 @@ public class SensorDataRecoveryTest {
         try (Ride ride = new Ride(Mode.TIME_OUT, true)) {
             assertEquals(1, ride.sensor.commands.size());
             assertEquals(1, ride.sensor.releases);
-            assertFalse(ride.metricsNext()); // Finish the passive binding recovery first.
+            assertFalse(ride.metricsNext()); // One SensorData reconnect before the handoff.
             assertNull(ride.api.getLatest());
             assertTrue(ride.events.isEmpty());
         }
@@ -193,7 +190,7 @@ public class SensorDataRecoveryTest {
         }
     }
 
-    @Test public void secondMissDisconnectsAndStopsOnlyALivePassiveBinding() throws Exception {
+    @Test public void secondMissTriesMetricsAndACompleteSampleCancelsTheStop() throws Exception {
         for (boolean passive : new boolean[]{true, false}) {
             try (Ride ride = new Ride(Mode.DOUBLE_TIMEOUT, passive)) {
                 assertEquals(86, ride.next().getInt(AfferFree.RPM));
@@ -201,8 +198,40 @@ public class SensorDataRecoveryTest {
                 assertNull(ride.api.getLatest());
                 // Four good replies, four queued requests, then just cadence on the retry.
                 assertEquals(9, ride.sensor.commands.size());
-                assertEquals(passive ? Arrays.asList("bind", "unbind", "stop") : Arrays.asList("bind", "unbind"),
-                        ride.stock.events);
+                assertTrue(ride.metricsNext());
+                MetricsLinkTest.Fake app = new MetricsLinkTest.Fake();
+                assertTrue(ride.service.openBikeReader(new MetricsLink(app)));
+                assertEquals(passive ? Arrays.asList("bind") : Arrays.asList("bind", "unbind"), ride.stock.events);
+                app.publish(MetricsLinkTest.event(187.25, 78, 39.0));
+                assertEquals(AfferFree.METRICS_SERVICE, ride.next().getString(AfferFree.SOURCE));
+                assertEquals(Arrays.asList("bind", "unbind"), ride.stock.events);
+                app.connection.onServiceDisconnected(app.component);
+                assertSame(Bundle.EMPTY, ride.next());
+                assertTrue(app.removed.await(2, TimeUnit.SECONDS));
+                assertFalse(ride.metricsNext());
+                assertEquals(Arrays.asList("bind", "unbind"), ride.stock.events);
+            }
+        }
+    }
+
+    @Test public void unavailableOrFailedMetricsStillAllowsOneStopBeforeSensorDataRetry() throws Exception {
+        for (boolean available : new boolean[]{true, false}) {
+            try (Ride ride = new Ride(Mode.DOUBLE_TIMEOUT, true)) {
+                assertEquals(86, ride.next().getInt(AfferFree.RPM));
+                assertSame(Bundle.EMPTY, ride.next());
+                assertTrue(ride.metricsNext());
+                if (available) {
+                    MetricsLinkTest.Fake app = new MetricsLinkTest.Fake();
+                    assertTrue(ride.service.openBikeReader(new MetricsLink(app)));
+                    app.publish(MetricsLinkTest.event(187.25, 78, null));
+                    // An incomplete update cannot cancel the stop. Wait for the first-reading timeout.
+                    assertTrue(app.removed.await(8, TimeUnit.SECONDS));
+                    assertFalse(ride.metricsNext());
+                }
+                assertEquals(Arrays.asList("bind"), ride.stock.events);
+                assertFalse(ride.service.openBikeReader(null));
+                assertEquals(Arrays.asList("bind", "unbind", "stop"), ride.stock.events);
+                assertNull(ride.api.getLatest());
             }
         }
     }

@@ -66,15 +66,17 @@ final class PassiveBikeBinding implements ServiceConnection, AutoCloseable {
     }
 
     boolean awaitingRetry() { return bound && connected && misses == 1; }
+    boolean stopPending() { return bound && connected && misses >= 2; }
 
-    /** Keep the first miss across a reconnect. Return true only on the one stop attempt. */
-    boolean missedReading() {
-        if (!bound) return false;
-        if (!connected) {
-            close();
-            return false;
-        }
-        if (++misses < 2) return false;
+    /** Keep the first miss across a reconnect. Give MetricsService a chance after the second. */
+    void missedReading() {
+        if (!connected) close();
+        if (bound) misses++;
+    }
+
+    boolean stopAfterMetricsFailure() {
+        if (!connected) close();
+        if (!stopPending()) return false;
         // Release our own binding first. Other clients may still keep the service alive.
         close();
         try {
